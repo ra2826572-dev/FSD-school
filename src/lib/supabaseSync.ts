@@ -959,205 +959,234 @@ export async function fetchSchoolSnapshotFromSupabase(): Promise<Partial<SchoolS
     }
 
     if (classesRes.data && classesRes.data.length > 0) {
-      partial.classes = classesRes.data.map((c) => ({
-        id: String(c.id),
-        className: c.class_name,
-        classTeacher: c.class_teacher,
-      }));
+      partial.classes = classesRes.data
+        .filter((c) => Boolean(c && c.class_name))
+        .map((c) => ({
+          id: String(c.id ?? ''),
+          className: String(c.class_name ?? ''),
+          classTeacher: String(c.class_teacher ?? 'Class Teacher'),
+        }));
     }
 
     if (studentsRes.data && studentsRes.data.length > 0) {
-      partial.students = studentsRes.data.map((s) => ({
-        id: String(s.id),
-        rollNo: s.roll_number,
-        name: s.name,
-        grade: s.grade,
-        section: s.section,
-        guardian: s.guardian,
-        phone: s.phone,
-        address: s.address,
-        attendancePct: Number(s.attendance_percentage ?? 100),
-        feeStatus: (s.fee_status as StudentRecord['feeStatus']) || 'Paid',
-        status: 'Active',
-        photoUrl: s.photo_url || undefined,
-        documents: normalizeDocumentsFromDb(s.documents),
-      }));
+      partial.students = studentsRes.data
+        .filter((s) => Boolean(s))
+        .map((s) => ({
+          id: String(s.id ?? ''),
+          rollNo: String(s.roll_number ?? ''),
+          name: String(s.name ?? 'Student'),
+          grade: String(s.grade ?? 'Grade 1'),
+          section: String(s.section ?? 'A'),
+          guardian: String(s.guardian ?? ''),
+          phone: String(s.phone ?? ''),
+          address: String(s.address ?? ''),
+          attendancePct: Number(s.attendance_percentage ?? 100),
+          feeStatus: (s.fee_status as StudentRecord['feeStatus']) || 'Paid',
+          status: 'Active',
+          photoUrl: s.photo_url || undefined,
+          documents: normalizeDocumentsFromDb(s.documents),
+        }));
     }
 
     if (teachersRes.data && teachersRes.data.length > 0) {
-      partial.teachers = teachersRes.data.map((t) => ({
-        id: String(t.id),
-        employeeId: t.employee_id,
-        name: t.name,
-        designation: t.designation || undefined,
-        subject: t.subject,
-        department: t.department,
-        classesAssigned: t.classes_assigned,
-        email: t.email,
-        phone: t.phone,
-        status: (t.status as TeacherRecord['status']) || 'Active',
-        monthlySalary: Number(t.monthly_salary ?? 55000),
-        photoUrl: t.photo_url || undefined,
-      }));
+      partial.teachers = teachersRes.data
+        .filter((t) => Boolean(t))
+        .map((t) => ({
+          id: String(t.id ?? ''),
+          employeeId: String(t.employee_id ?? ''),
+          name: String(t.name ?? 'Teacher'),
+          designation: t.designation || undefined,
+          subject: String(t.subject ?? ''),
+          department: String(t.department ?? ''),
+          classesAssigned: String(t.classes_assigned ?? ''),
+          email: String(t.email ?? ''),
+          phone: String(t.phone ?? ''),
+          status: (t.status as TeacherRecord['status']) || 'Active',
+          monthlySalary: Number(t.monthly_salary ?? 55000),
+          photoUrl: t.photo_url || undefined,
+        }));
     }
 
     if (teacherAttRes.data && teacherAttRes.data.length > 0) {
-      partial.teacherAttendance = teacherAttRes.data.map((a) => ({
-        id: String(a.id),
-        teacherId: a.teacher_id,
-        date: String(a.date),
-        status: (a.status as TeacherAttendanceStatus) || 'Present',
-        checkIn: a.check_in || '',
-        checkOut: a.check_out || '',
-        remarks: a.remarks || '',
-        updatedAt: a.updated_at || undefined,
-      }));
+      partial.teacherAttendance = teacherAttRes.data
+        .filter((a) => Boolean(a && a.teacher_id && a.date))
+        .map((a) => ({
+          id: String(a.id ?? `tatt-${a.teacher_id}-${a.date}`),
+          teacherId: String(a.teacher_id ?? ''),
+          date: String(a.date ?? ''),
+          status: (a.status as TeacherAttendanceStatus) || 'Present',
+          checkIn: String(a.check_in ?? ''),
+          checkOut: String(a.check_out ?? ''),
+          remarks: String(a.remarks ?? ''),
+          updatedAt: a.updated_at || undefined,
+        }));
     }
 
     if (salariesRes.data && salariesRes.data.length > 0) {
-      partial.teacherSalaries = salariesRes.data.map((sal) => ({
-        id: String(sal.id),
-        teacherId: sal.teacher_id,
-        teacherName: sal.teacher_name,
-        month: sal.month,
-        basicSalary: Number(sal.basic_salary ?? 0),
-        allowance: Number(sal.allowance ?? 0),
-        deduction: Number(sal.deduction ?? 0),
-        netSalary: Number(
-          sal.net_salary ?? Number(sal.basic_salary ?? 0) + Number(sal.allowance ?? 0) - Number(sal.deduction ?? 0)
-        ),
-        status: (sal.status as TeacherSalaryRecord['status']) || 'Pending',
-        paidDate: sal.paid_date || undefined,
-      }));
+      partial.teacherSalaries = salariesRes.data
+        .filter((sal) => Boolean(sal))
+        .map((sal) => ({
+          id: String(sal.id ?? ''),
+          teacherId: String(sal.teacher_id ?? ''),
+          teacherName: String(sal.teacher_name ?? 'Teacher'),
+          month: String(sal.month ?? ''),
+          basicSalary: Number(sal.basic_salary ?? 0),
+          allowance: Number(sal.allowance ?? 0),
+          deduction: Number(sal.deduction ?? 0),
+          netSalary: Number(
+            sal.net_salary ?? Number(sal.basic_salary ?? 0) + Number(sal.allowance ?? 0) - Number(sal.deduction ?? 0)
+          ),
+          status: (sal.status as TeacherSalaryRecord['status']) || 'Pending',
+          paidDate: sal.paid_date || undefined,
+        }));
     }
 
     if (sessionsRes.data && sessionsRes.data.length > 0) {
       const sessionMetaMap = new Map<string, { classId: string; className: string; date: string }>();
-      partial.attendanceSessions = sessionsRes.data.map((s) => {
-        const sid = String(s.id);
-        sessionMetaMap.set(sid, {
-          classId: s.class_id,
-          className: s.class_name,
-          date: String(s.attendance_date),
-        });
-        return {
-          id: sid,
-          classId: s.class_id,
-          className: s.class_name,
-          classTeacher: s.class_teacher,
-          attendanceDate: String(s.attendance_date),
-          markedBy: s.marked_by,
-          createdAt: s.created_at || String(s.attendance_date),
-          totalStudents: Number(s.total_students ?? 0),
-          presentCount: Number(s.present_count ?? 0),
-          absentCount: Number(s.absent_count ?? 0),
-          leaveCount: Number(s.leave_count ?? 0),
-        };
-      });
-
-      if (recordsRes.data && recordsRes.data.length > 0) {
-        partial.attendanceRecords = recordsRes.data.map((r) => {
-          const sid = String(r.session_id || '');
-          const meta = sessionMetaMap.get(sid);
+      partial.attendanceSessions = sessionsRes.data
+        .filter((s) => Boolean(s))
+        .map((s) => {
+          const sid = String(s.id ?? '');
+          const classId = String(s.class_id ?? '');
+          const className = String(s.class_name ?? '');
+          const attendanceDate = String(s.attendance_date ?? getKarachiDateString());
+          sessionMetaMap.set(sid, {
+            classId,
+            className,
+            date: attendanceDate,
+          });
           return {
-            id: String(r.id),
-            sessionId: sid,
-            classId: meta?.classId || '',
-            className: meta?.className || '',
-            attendanceDate: meta?.date || getKarachiDateString(),
-            studentId: r.student_id,
-            studentName: r.student_name,
-            rollNumber: r.roll_number,
-            status: (r.status as StudentAttendanceStatus) || 'Present',
-            updatedAt: r.updated_at || getKarachiDateString(),
+            id: sid,
+            classId,
+            className,
+            classTeacher: String(s.class_teacher ?? 'Class Teacher'),
+            attendanceDate,
+            markedBy: String(s.marked_by ?? 'Admin'),
+            createdAt: s.created_at ? String(s.created_at) : attendanceDate,
+            totalStudents: Number(s.total_students ?? 0),
+            presentCount: Number(s.present_count ?? 0),
+            absentCount: Number(s.absent_count ?? 0),
+            leaveCount: Number(s.leave_count ?? 0),
           };
         });
+
+      if (recordsRes.data && recordsRes.data.length > 0) {
+        partial.attendanceRecords = recordsRes.data
+          .filter((r) => Boolean(r))
+          .map((r) => {
+            const sid = String(r.session_id ?? '');
+            const meta = sessionMetaMap.get(sid);
+            return {
+              id: String(r.id ?? ''),
+              sessionId: sid,
+              classId: meta?.classId || '',
+              className: meta?.className || '',
+              attendanceDate: meta?.date || getKarachiDateString(),
+              studentId: String(r.student_id ?? ''),
+              studentName: String(r.student_name ?? 'Student'),
+              rollNumber: String(r.roll_number ?? ''),
+              status: (r.status as StudentAttendanceStatus) || 'Present',
+              updatedAt: r.updated_at ? String(r.updated_at) : getKarachiDateString(),
+            };
+          });
       }
     }
 
     if (feesRes.data && feesRes.data.length > 0) {
-      partial.feeTransactions = feesRes.data.map((f) => ({
-        id: String(f.id),
-        receiptNo: f.receipt_no,
-        studentId: f.student_id,
-        studentName: f.student_name,
-        gradeSection: f.grade,
-        term: f.term,
-        amount: Number(f.amount ?? 0),
-        discount: Number(f.discount ?? 0),
-        paidAmount: Number(f.paid_amount ?? 0),
-        dueDate: String(f.due_date),
-        paidDate: f.paid_date ? String(f.paid_date) : undefined,
-        status: (f.status as FeeTransaction['status']) || 'Pending',
-      }));
+      partial.feeTransactions = feesRes.data
+        .filter((f) => Boolean(f))
+        .map((f) => ({
+          id: String(f.id ?? ''),
+          receiptNo: String(f.receipt_no ?? ''),
+          studentId: String(f.student_id ?? ''),
+          studentName: String(f.student_name ?? 'Student'),
+          gradeSection: String(f.grade ?? ''),
+          term: String(f.term ?? ''),
+          amount: Number(f.amount ?? 0),
+          discount: Number(f.discount ?? 0),
+          paidAmount: Number(f.paid_amount ?? 0),
+          dueDate: String(f.due_date ?? getKarachiDateString()),
+          paidDate: f.paid_date ? String(f.paid_date) : undefined,
+          status: (f.status as FeeTransaction['status']) || 'Pending',
+        }));
     }
 
     if (examsRes.data && examsRes.data.length > 0) {
-      partial.exams = examsRes.data.map((ex) => ({
-        id: String(ex.id),
-        title: ex.title,
-        date: String(ex.date),
-        grades: ex.grades,
-        totalSubjects: Math.max(1, Math.round(Number(ex.total_marks ?? 600) / 100)),
-        venue: 'Main Academic Block',
-        status: 'Scheduled',
-      }));
+      partial.exams = examsRes.data
+        .filter((ex) => Boolean(ex))
+        .map((ex) => ({
+          id: String(ex.id ?? ''),
+          title: String(ex.title ?? 'Exam'),
+          date: String(ex.date ?? getKarachiDateString()),
+          grades: String(ex.grades ?? 'All Grades'),
+          totalSubjects: Math.max(1, Math.round(Number(ex.total_marks ?? 600) / 100)),
+          venue: 'Main Academic Block',
+          status: 'Scheduled',
+        }));
     }
 
     if (marksRes.data && marksRes.data.length > 0) {
-      partial.examMarks = marksRes.data.map((m) => ({
-        id: String(m.id),
-        examId: String(m.exam_id),
-        studentId: m.student_id,
-        studentName: m.student_name,
-        rollNo: m.roll_no,
-        grade: m.grade,
-        subjects: (m.subject_marks as SubjectMarks) || {
-          english: 0,
-          urdu: 0,
-          mathematics: 0,
-          science: 0,
-          islamiat: 0,
-          computer: 0,
-        },
-      }));
+      partial.examMarks = marksRes.data
+        .filter((m) => Boolean(m))
+        .map((m) => ({
+          id: String(m.id ?? ''),
+          examId: String(m.exam_id ?? ''),
+          studentId: String(m.student_id ?? ''),
+          studentName: String(m.student_name ?? 'Student'),
+          rollNo: String(m.roll_no ?? ''),
+          grade: String(m.grade ?? ''),
+          subjects: (m.subject_marks as SubjectMarks) || {
+            english: 0,
+            urdu: 0,
+            mathematics: 0,
+            science: 0,
+            islamiat: 0,
+            computer: 0,
+          },
+        }));
     }
 
     if (booksRes.data && booksRes.data.length > 0) {
-      partial.libraryBooks = booksRes.data.map((b) => ({
-        id: String(b.id),
-        isbn: b.isbn || '',
-        title: b.title,
-        author: b.author,
-        category: b.category,
-        copiesTotal: Number(b.copies_total ?? 5),
-        copiesAvailable: Number(b.copies_available ?? 5),
-        issuedTo: b.issued_to || undefined,
-        issueDetails: (b.issue_details as BookIssueDetails | undefined) || undefined,
-      }));
+      partial.libraryBooks = booksRes.data
+        .filter((b) => Boolean(b))
+        .map((b) => ({
+          id: String(b.id ?? ''),
+          isbn: String(b.isbn ?? ''),
+          title: String(b.title ?? 'Untitled Book'),
+          author: String(b.author ?? ''),
+          category: String(b.category ?? 'General'),
+          copiesTotal: Number(b.copies_total ?? 5),
+          copiesAvailable: Number(b.copies_available ?? 5),
+          issuedTo: b.issued_to || undefined,
+          issueDetails: (b.issue_details as BookIssueDetails | undefined) || undefined,
+        }));
     }
 
     if (annRes.data && annRes.data.length > 0) {
-      partial.announcements = annRes.data.map((a) => ({
-        id: String(a.id),
-        title: a.title,
-        date: a.date,
-        audience: a.audience,
-        details: a.details,
-        unread: Boolean(a.unread),
-      }));
+      partial.announcements = annRes.data
+        .filter((a) => Boolean(a))
+        .map((a) => ({
+          id: String(a.id ?? ''),
+          title: String(a.title ?? 'Announcement'),
+          date: String(a.date ?? getKarachiDateString()),
+          audience: String(a.audience ?? 'Entire School'),
+          details: String(a.details ?? ''),
+          unread: Boolean(a.unread),
+        }));
     }
 
     if (timetableRes.data && timetableRes.data.length > 0) {
-      partial.timetable = timetableRes.data.map((tt) => ({
-        id: String(tt.id),
-        day: (tt.day as TimetableSlot['day']) || 'Mon',
-        time: tt.period_time,
-        subject: tt.subject,
-        teacher: tt.teacher,
-        gradeSection: tt.grade,
-        room: tt.room || 'Room 101',
-      }));
+      partial.timetable = timetableRes.data
+        .filter((tt) => Boolean(tt))
+        .map((tt) => ({
+          id: String(tt.id ?? ''),
+          day: (tt.day as TimetableSlot['day']) || 'Mon',
+          time: String(tt.period_time ?? ''),
+          subject: String(tt.subject ?? ''),
+          teacher: String(tt.teacher ?? ''),
+          gradeSection: String(tt.grade ?? ''),
+          room: String(tt.room ?? 'Room 101'),
+        }));
     }
 
     return partial;
@@ -1192,15 +1221,17 @@ export async function fetchAllUsersFromSupabase(): Promise<{
     }
 
     return {
-      users: (data ?? []).map((row) => ({
-        id: String(row.id),
-        email: String(row.email),
-        name: String(row.name),
-        role: (row.role as UserRole) || 'admin',
-        linkedStudentId: row.linked_student_id ?? null,
-        linkedTeacherId: row.linked_teacher_id ?? null,
-        createdAt: row.created_at ? String(row.created_at) : undefined,
-      })),
+      users: (data ?? [])
+        .filter((row) => Boolean(row && row.email))
+        .map((row) => ({
+          id: String(row.id ?? ''),
+          email: String(row.email ?? ''),
+          name: String(row.name ?? 'School User'),
+          role: (row.role as UserRole) || 'admin',
+          linkedStudentId: row.linked_student_id ?? null,
+          linkedTeacherId: row.linked_teacher_id ?? null,
+          createdAt: row.created_at ? String(row.created_at) : undefined,
+        })),
       error: null,
     };
   } catch (err) {

@@ -71,13 +71,28 @@ function getStorageKey(_userEmail?: string): string {
   return SHARED_SCHOOL_STORAGE_KEY;
 }
 
+function safeKey(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase();
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function compactArray<T>(rawList: unknown): T[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList.filter((item): item is T => Boolean(item && typeof item === 'object'));
+}
+
 function mergeByKey<T>(primary: T[], secondary: T[], getKey: (item: T) => string): T[] {
   const map = new Map<string, T>();
   for (const item of primary) {
+    if (!item || typeof item !== 'object') continue;
     const key = getKey(item);
     if (key) map.set(key, item);
   }
   for (const item of secondary) {
+    if (!item || typeof item !== 'object') continue;
     const key = getKey(item);
     if (key && !map.has(key)) {
       map.set(key, item);
@@ -103,12 +118,12 @@ function normalizeTeacherAttendance(rawList: unknown): TeacherAttendanceRecord[]
     const key = `${rec.teacherId}__${rec.date}`;
     map.set(key, {
       id: rec.id || `tatt-${rec.teacherId}-${rec.date}`,
-      teacherId: rec.teacherId,
-      date: rec.date,
+      teacherId: String(rec.teacherId),
+      date: String(rec.date),
       status: mappedStatus,
-      checkIn: rec.checkIn ?? '',
-      checkOut: rec.checkOut ?? '',
-      remarks: rec.remarks ?? '',
+      checkIn: String(rec.checkIn ?? ''),
+      checkOut: String(rec.checkOut ?? ''),
+      remarks: String(rec.remarks ?? ''),
       updatedAt: rec.updatedAt,
     });
   }
@@ -138,28 +153,26 @@ function recalculateStudentPcts(
 }
 
 function normalizeParsedSchoolState(
-  parsed: Partial<SchoolState>,
+  rawParsed: Partial<SchoolState> | null | undefined,
   emptyDefaults: SchoolState
 ): SchoolState {
-  const students = Array.isArray(parsed.students) ? parsed.students : [];
-  const teachers = Array.isArray(parsed.teachers) ? parsed.teachers : [];
-  const teacherSalaries = Array.isArray(parsed.teacherSalaries) ? parsed.teacherSalaries : [];
-  const classes = Array.isArray(parsed.classes) ? parsed.classes : [];
-  const attendanceSessions = Array.isArray(parsed.attendanceSessions)
-    ? parsed.attendanceSessions
-    : [];
-  const attendanceRecords = Array.isArray(parsed.attendanceRecords)
-    ? parsed.attendanceRecords
-    : [];
-  const feeTransactions = Array.isArray(parsed.feeTransactions) ? parsed.feeTransactions : [];
-  const exams = Array.isArray(parsed.exams) ? parsed.exams : [];
-  const examMarks = Array.isArray(parsed.examMarks) ? parsed.examMarks : [];
-  const announcements = Array.isArray(parsed.announcements) ? parsed.announcements : [];
-  const timetable = Array.isArray(parsed.timetable) ? parsed.timetable : [];
-  const libraryBooks = Array.isArray(parsed.libraryBooks) ? parsed.libraryBooks : [];
-  const smsLogs = Array.isArray(parsed.smsLogs) ? parsed.smsLogs : [];
-  const activityLog = Array.isArray(parsed.activityLog) ? parsed.activityLog : [];
+  const parsed: Partial<SchoolState> = isRecord(rawParsed) ? rawParsed : {};
+  const students = compactArray<StudentRecord>(parsed.students);
+  const teachers = compactArray<TeacherRecord>(parsed.teachers);
+  const teacherSalaries = compactArray<TeacherSalaryRecord>(parsed.teacherSalaries);
+  const classes = compactArray<SchoolClassRecord>(parsed.classes);
+  const attendanceSessions = compactArray<AttendanceSessionRecord>(parsed.attendanceSessions);
+  const attendanceRecords = compactArray<StudentAttendanceEntry>(parsed.attendanceRecords);
+  const feeTransactions = compactArray<FeeTransaction>(parsed.feeTransactions);
+  const exams = compactArray<ExamSchedule>(parsed.exams);
+  const examMarks = compactArray<ExamMarkRecord>(parsed.examMarks);
+  const announcements = compactArray<Announcement>(parsed.announcements);
+  const timetable = compactArray<TimetableSlot>(parsed.timetable);
+  const libraryBooks = compactArray<LibraryBook>(parsed.libraryBooks);
+  const smsLogs = compactArray<SmsLogItem>(parsed.smsLogs);
+  const activityLog = compactArray<ActivityLogItem>(parsed.activityLog);
   const today = getKarachiDateString();
+  const parsedSettings = isRecord(parsed.settings) ? parsed.settings : {};
 
   return {
     ...emptyDefaults,
@@ -182,18 +195,14 @@ function normalizeParsedSchoolState(
     attendanceHistory30d:
       attendanceSessions.length > 0
         ? deriveAttendanceHistory30d(attendanceSessions, today)
-        : Array.isArray(parsed.attendanceHistory30d)
-        ? parsed.attendanceHistory30d
-        : [],
+        : compactArray(parsed.attendanceHistory30d),
     classAttendance:
       classes.length > 0
         ? deriveClassAttendanceEntries(classes, attendanceSessions, students, today)
-        : Array.isArray(parsed.classAttendance)
-        ? parsed.classAttendance
-        : [],
+        : compactArray<ClassAttendanceEntry>(parsed.classAttendance),
     settings: {
       ...emptyDefaults.settings,
-      ...(parsed.settings ?? {}),
+      ...parsedSettings,
     },
   };
 }
@@ -203,70 +212,75 @@ function mergeSchoolStates(primary: SchoolState, secondary: SchoolState): School
   const students = mergeByKey(
     primary.students,
     secondary.students,
-    (s) => s.rollNo?.trim().toLowerCase() || s.id
+    (s) => safeKey(s.rollNo) || String(s.id ?? '')
   );
   const teachers = mergeByKey(
     primary.teachers,
     secondary.teachers,
-    (t) => t.employeeId?.trim().toLowerCase() || t.id
+    (t) => safeKey(t.employeeId) || String(t.id ?? '')
   );
   const classes = mergeByKey(
     primary.classes,
     secondary.classes,
-    (c) => c.className.trim().toLowerCase()
+    (c) => safeKey(c.className) || String(c.id ?? '')
   );
   const teacherAttendance = mergeByKey(
     primary.teacherAttendance,
     secondary.teacherAttendance,
-    (ta) => `${ta.teacherId}__${ta.date}`
+    (ta) => `${String(ta.teacherId ?? '')}__${String(ta.date ?? '')}`
   );
   const teacherSalaries = mergeByKey(
     primary.teacherSalaries,
     secondary.teacherSalaries,
-    (sal) => `${sal.teacherId}__${sal.month.trim().toLowerCase()}`
+    (sal) => `${String(sal.teacherId ?? '')}__${safeKey(sal.month)}`
   );
   const attendanceSessions = mergeByKey(
     primary.attendanceSessions,
     secondary.attendanceSessions,
-    (sess) => `${sess.classId}__${sess.attendanceDate}`
+    (sess) => `${String(sess.classId ?? '')}__${String(sess.attendanceDate ?? '')}`
   );
   const attendanceRecords = mergeByKey(
     primary.attendanceRecords,
     secondary.attendanceRecords,
-    (r) => `${r.classId}__${r.attendanceDate}__${r.studentId}`
+    (r) => `${String(r.classId ?? '')}__${String(r.attendanceDate ?? '')}__${String(r.studentId ?? '')}`
   );
   const feeTransactions = mergeByKey(
     primary.feeTransactions,
     secondary.feeTransactions,
-    (tx) => tx.receiptNo?.trim().toLowerCase() || tx.id
+    (tx) => safeKey(tx.receiptNo) || String(tx.id ?? '')
   );
   const exams = mergeByKey(
     primary.exams,
     secondary.exams,
-    (ex) => `${ex.title.trim().toLowerCase()}__${ex.date}`
+    (ex) => `${safeKey(ex.title)}__${String(ex.date ?? '')}`
   );
   const examMarks = mergeByKey(
     primary.examMarks,
     secondary.examMarks,
-    (m) => `${m.examId}__${m.studentId}`
+    (m) => `${String(m.examId ?? '')}__${String(m.studentId ?? '')}`
   );
   const announcements = mergeByKey(
     primary.announcements,
     secondary.announcements,
-    (a) => `${a.title.trim().toLowerCase()}__${a.date}`
+    (a) => `${safeKey(a.title)}__${String(a.date ?? '')}`
   );
   const timetable = mergeByKey(
     primary.timetable,
     secondary.timetable,
-    (tt) => `${tt.day}__${tt.time}__${tt.gradeSection}__${tt.subject}`
+    (tt) =>
+      `${safeKey(tt.day)}__${safeKey(tt.time)}__${safeKey(tt.gradeSection)}__${safeKey(tt.subject)}`
   );
   const libraryBooks = mergeByKey(
     primary.libraryBooks,
     secondary.libraryBooks,
-    (b) => `${b.title.trim().toLowerCase()}__${b.author.trim().toLowerCase()}`
+    (b) => `${safeKey(b.title)}__${safeKey(b.author)}`
   );
-  const smsLogs = mergeByKey(primary.smsLogs, secondary.smsLogs, (l) => l.id);
-  const activityLog = mergeByKey(primary.activityLog, secondary.activityLog, (a) => a.id).slice(0, 20);
+  const smsLogs = mergeByKey(primary.smsLogs, secondary.smsLogs, (l) => String(l.id ?? ''));
+  const activityLog = mergeByKey(
+    primary.activityLog,
+    secondary.activityLog,
+    (a) => String(a.id ?? '')
+  ).slice(0, 20);
 
   const primarySettings = primary.settings;
   const secondarySettings = secondary.settings;
@@ -332,10 +346,18 @@ function loadSchoolState(storageKey: string, userEmail?: string): SchoolState {
     return emptyDefaults;
   }
   try {
-    const rawShared = window.localStorage.getItem(storageKey);
-    let mergedState = rawShared
-      ? normalizeParsedSchoolState(JSON.parse(rawShared) as Partial<SchoolState>, emptyDefaults)
-      : null;
+    let mergedState: SchoolState | null = null;
+    try {
+      const rawShared = window.localStorage.getItem(storageKey);
+      if (rawShared) {
+        mergedState = normalizeParsedSchoolState(
+          JSON.parse(rawShared) as Partial<SchoolState>,
+          emptyDefaults
+        );
+      }
+    } catch {
+      mergedState = null;
+    }
 
     // Migrate any legacy per-email v5 workspaces into the canonical shared workspace
     const legacyV5Keys: string[] = [];
@@ -360,10 +382,20 @@ function loadSchoolState(storageKey: string, userEmail?: string): SchoolState {
           // Ignore malformed legacy entry
         }
       }
-      if (mergedState) {
-        window.localStorage.setItem(storageKey, JSON.stringify(mergedState));
-        for (const legacyKey of legacyV5Keys) {
+
+      // Free legacy slots first so writing the canonical workspace does not hit QuotaExceededError
+      for (const legacyKey of legacyV5Keys) {
+        try {
           window.localStorage.removeItem(legacyKey);
+        } catch {
+          // Ignore storage removal errors
+        }
+      }
+      if (mergedState) {
+        try {
+          window.localStorage.setItem(storageKey, JSON.stringify(mergedState));
+        } catch {
+          // Keep mergedState in memory even if localStorage quota is full
         }
       }
     }
@@ -378,15 +410,19 @@ function loadSchoolState(storageKey: string, userEmail?: string): SchoolState {
       if (k && k.startsWith(STORAGE_V4_PREFIX)) {
         const v4Raw = window.localStorage.getItem(k);
         if (!v4Raw) continue;
-        const v4Parsed = JSON.parse(v4Raw) as Partial<SchoolState>;
-        if (v4Parsed.settings) {
-          return {
-            ...emptyDefaults,
-            settings: {
-              ...emptyDefaults.settings,
-              ...v4Parsed.settings,
-            },
-          };
+        try {
+          const v4Parsed = JSON.parse(v4Raw) as Partial<SchoolState>;
+          if (v4Parsed && typeof v4Parsed === 'object' && isRecord(v4Parsed.settings)) {
+            return {
+              ...emptyDefaults,
+              settings: {
+                ...emptyDefaults.settings,
+                ...v4Parsed.settings,
+              },
+            };
+          }
+        } catch {
+          // Ignore malformed v4 storage
         }
       }
     }
@@ -449,7 +485,15 @@ export function useSchoolStore(userEmail?: string) {
 
   useEffect(() => {
     if (store.key !== storageKey) {
-      const loaded = loadSchoolState(storageKey, userEmail);
+      let loaded: SchoolState;
+      try {
+        loaded = loadSchoolState(storageKey, userEmail);
+      } catch {
+        loaded = createEmptySchoolState({
+          isRegistered: false,
+          contactEmail: userEmail || 'admin@fsdschool.edu.pk',
+        });
+      }
       stateRef.current = loaded;
       setStore({ key: storageKey, state: loaded });
     }
@@ -509,50 +553,59 @@ export function useSchoolStore(userEmail?: string) {
 
   const applySupabaseSnapshotMerge = useCallback(
     (snapshot: Partial<SchoolState>) => {
-      const emptyDefaults = createEmptySchoolState({ isRegistered: false });
-      const snapshotState = normalizeParsedSchoolState(snapshot, emptyDefaults);
-      let mergedForPush: SchoolState | null = null;
-      let needsPushToCloud = false;
+      try {
+        const emptyDefaults = createEmptySchoolState({ isRegistered: false });
+        const snapshotState = normalizeParsedSchoolState(snapshot, emptyDefaults);
+        let mergedForPush: SchoolState | null = null;
+        let needsPushToCloud = false;
 
-      setState((prev) => {
-        // Prefer Supabase rows where present, while preserving any unsynced local records
-        const merged = mergeSchoolStates(snapshotState, prev);
-        const finalSettings: SchoolSettings = snapshot.settings
-          ? {
-              ...prev.settings,
-              ...snapshot.settings,
-              schoolLogoUrl: snapshot.settings.schoolLogoUrl || prev.settings.schoolLogoUrl,
-              isRegistered: snapshot.settings.isRegistered || prev.settings.isRegistered,
+        setState((prev) => {
+          try {
+            // Prefer Supabase rows where present, while preserving any unsynced local records
+            const merged = mergeSchoolStates(snapshotState, prev);
+            const finalSettings: SchoolSettings = snapshot.settings
+              ? {
+                  ...prev.settings,
+                  ...snapshot.settings,
+                  schoolLogoUrl: snapshot.settings.schoolLogoUrl || prev.settings.schoolLogoUrl,
+                  isRegistered: snapshot.settings.isRegistered || prev.settings.isRegistered,
+                }
+              : prev.settings;
+
+            const finalState: SchoolState = {
+              ...merged,
+              settings: finalSettings,
+            };
+
+            const missingInDb =
+              (prev.settings.isRegistered && !snapshot.settings?.isRegistered) ||
+              prev.students.length > (snapshot.students?.length ?? 0) ||
+              prev.teachers.length > (snapshot.teachers?.length ?? 0) ||
+              prev.feeTransactions.length > (snapshot.feeTransactions?.length ?? 0) ||
+              prev.attendanceSessions.length > (snapshot.attendanceSessions?.length ?? 0) ||
+              prev.teacherSalaries.length > (snapshot.teacherSalaries?.length ?? 0) ||
+              prev.exams.length > (snapshot.exams?.length ?? 0) ||
+              prev.libraryBooks.length > (snapshot.libraryBooks?.length ?? 0) ||
+              prev.announcements.length > (snapshot.announcements?.length ?? 0) ||
+              prev.timetable.length > (snapshot.timetable?.length ?? 0);
+
+            if (missingInDb) {
+              needsPushToCloud = true;
+              mergedForPush = finalState;
             }
-          : prev.settings;
 
-        const finalState: SchoolState = {
-          ...merged,
-          settings: finalSettings,
-        };
+            return finalState;
+          } catch (mergeErr) {
+            console.error('[Store] Failed to merge Supabase snapshot:', mergeErr);
+            return prev;
+          }
+        });
 
-        const missingInDb =
-          (prev.settings.isRegistered && !snapshot.settings?.isRegistered) ||
-          prev.students.length > (snapshot.students?.length ?? 0) ||
-          prev.teachers.length > (snapshot.teachers?.length ?? 0) ||
-          prev.feeTransactions.length > (snapshot.feeTransactions?.length ?? 0) ||
-          prev.attendanceSessions.length > (snapshot.attendanceSessions?.length ?? 0) ||
-          prev.teacherSalaries.length > (snapshot.teacherSalaries?.length ?? 0) ||
-          prev.exams.length > (snapshot.exams?.length ?? 0) ||
-          prev.libraryBooks.length > (snapshot.libraryBooks?.length ?? 0) ||
-          prev.announcements.length > (snapshot.announcements?.length ?? 0) ||
-          prev.timetable.length > (snapshot.timetable?.length ?? 0);
-
-        if (missingInDb) {
-          needsPushToCloud = true;
-          mergedForPush = finalState;
+        if (needsPushToCloud && mergedForPush) {
+          void pushFullStateToSupabase(mergedForPush).catch(() => undefined);
         }
-
-        return finalState;
-      });
-
-      if (needsPushToCloud && mergedForPush) {
-        void pushFullStateToSupabase(mergedForPush);
+      } catch (err) {
+        console.error('[Store] Snapshot apply error:', err);
       }
     },
     [setState]
@@ -566,15 +619,17 @@ export function useSchoolStore(userEmail?: string) {
     syncedUserRef.current = syncKey;
 
     let cancelled = false;
-    void fetchSchoolSnapshotFromSupabase().then((snapshot) => {
-      if (cancelled) return;
-      const current = stateRef.current;
-      if (snapshot) {
-        applySupabaseSnapshotMerge(snapshot);
-      } else if (stateHasRecords(current)) {
-        void pushFullStateToSupabase(current);
-      }
-    });
+    void fetchSchoolSnapshotFromSupabase()
+      .then((snapshot) => {
+        if (cancelled) return;
+        const current = stateRef.current;
+        if (snapshot) {
+          applySupabaseSnapshotMerge(snapshot);
+        } else if (stateHasRecords(current)) {
+          void pushFullStateToSupabase(current).catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
 
     return () => {
       cancelled = true;
@@ -588,13 +643,15 @@ export function useSchoolStore(userEmail?: string) {
     stateRef.current = loaded;
     setStore({ key: activeKey, state: loaded });
 
-    void fetchSchoolSnapshotFromSupabase().then((snapshot) => {
-      if (snapshot) {
-        applySupabaseSnapshotMerge(snapshot);
-      } else if (stateHasRecords(stateRef.current)) {
-        void pushFullStateToSupabase(stateRef.current);
-      }
-    });
+    void fetchSchoolSnapshotFromSupabase()
+      .then((snapshot) => {
+        if (snapshot) {
+          applySupabaseSnapshotMerge(snapshot);
+        } else if (stateHasRecords(stateRef.current)) {
+          void pushFullStateToSupabase(stateRef.current).catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
   }, [applySupabaseSnapshotMerge]);
 
   const metrics = useMemo(() => {

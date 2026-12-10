@@ -70,6 +70,15 @@ async function derivePasswordHash(password: string, salt: Uint8Array): Promise<s
   return bytesToHex(new Uint8Array(derived));
 }
 
+export function clearAdminCredential(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(ADMIN_CRED_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
 export function loadStoredAdminCredential(): StoredAdminCredential | null {
   if (typeof window === 'undefined') return null;
   try {

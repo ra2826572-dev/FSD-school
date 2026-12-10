@@ -47,6 +47,7 @@ import { formatPKR, validateEmail } from '../data/initialSchoolData';
 import { useSchoolStore } from '../hooks/useSchoolStore';
 import {
   type AdminSession,
+  clearAdminCredential,
   loadStoredAdminCredential,
   saveAdminCredential,
   verifyAdminCredential,
@@ -79,6 +80,7 @@ import {
 } from './OperationsViews';
 import { StudentsView, TeachersView } from './PeopleViews';
 import { FeeReceiptModal, ReportCardModal } from './Printables';
+import { PortalErrorBoundary } from './PortalErrorBoundary';
 import { RegisterSchoolPage } from './RegisterSchoolPage';
 import { StudentProfileView } from './StudentProfileView';
 import { TeacherAttendanceView } from './TeacherAttendanceView';
@@ -135,17 +137,29 @@ const ADMIN_NAV_ITEMS: Array<{
 ];
 
 export function AdminPanelApp() {
+  return (
+    <PortalErrorBoundary portalLabel="Admin Control Panel">
+      <AdminPanelContent />
+    </PortalErrorBoundary>
+  );
+}
+
+function AdminPanelContent() {
   const [isHydrated, setIsHydrated] = useState(false);
   const [hasExistingAdmin, setHasExistingAdmin] = useState(false);
+  const [confirmResetAdmin, setConfirmResetAdmin] = useState(false);
   const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
   const [lang, setLang] = useState<AppLanguage>('en');
 
-  // Login / first-time setup state
+  // Login / first-time setup state (both Admin Gmail & Password hidden by default)
   const [adminNameInput, setAdminNameInput] = useState('School Administrator');
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [showEmail, setShowEmail] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showNextEmail, setShowNextEmail] = useState(false);
+  const [showNextPassword, setShowNextPassword] = useState(false);
   const [authError, setAuthError] = useState('');
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
 
@@ -203,10 +217,13 @@ export function AdminPanelApp() {
   const [isUpdatingCreds, setIsUpdatingCreds] = useState(false);
 
   useEffect(() => {
-    const stored = loadStoredAdminCredential();
-    setHasExistingAdmin(Boolean(stored));
-    setLang(loadSavedLang());
-    setIsHydrated(true);
+    try {
+      const stored = loadStoredAdminCredential();
+      setHasExistingAdmin(Boolean(stored));
+      setLang(loadSavedLang());
+    } finally {
+      setIsHydrated(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -284,7 +301,7 @@ export function AdminPanelApp() {
   useEffect(() => {
     if (!adminSession) return;
     setNextAdminName(adminSession.name);
-    setNextAdminEmail(adminSession.email);
+    setNextAdminEmail('');
     refreshStore();
     void loadPortalUsers();
   }, [adminSession, loadPortalUsers, refreshStore]);
@@ -402,12 +419,15 @@ export function AdminPanelApp() {
         name: credential.name,
         authenticatedAt: new Date().toISOString(),
       });
+      setEmailInput('');
       setPasswordInput('');
       setConfirmPasswordInput('');
+      setShowEmail(false);
+      setShowPassword(false);
       if (syncError) {
         notify('info', `Admin Panel unlocked locally (${syncError})`);
       } else {
-        notify('success', `Admin credentials saved for ${credential.email}.`);
+        notify('success', 'Admin credentials saved and panel unlocked.');
       }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to save admin credentials.');
@@ -442,8 +462,11 @@ export function AdminPanelApp() {
         return;
       }
       setAdminSession(res.session);
+      setEmailInput('');
       setPasswordInput('');
-      notify('success', `Admin Panel unlocked as ${res.session.email}.`);
+      setShowEmail(false);
+      setShowPassword(false);
+      notify('success', 'Admin Panel unlocked.');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Failed to verify credentials.');
     } finally {
@@ -457,6 +480,8 @@ export function AdminPanelApp() {
     setEmailInput('');
     setPasswordInput('');
     setConfirmPasswordInput('');
+    setShowEmail(false);
+    setShowPassword(false);
     setAuthError('');
     setMobileMenuOpen(false);
     setNotificationsOpen(false);
@@ -589,18 +614,22 @@ export function AdminPanelApp() {
         name: nextAdminName || 'School Administrator',
         password: nextAdminPassword,
       });
+      setHasExistingAdmin(true);
       setAdminSession({
         email: credential.email,
         name: credential.name,
         authenticatedAt: new Date().toISOString(),
       });
+      setNextAdminEmail('');
       setNextAdminPassword('');
       setNextAdminConfirm('');
+      setShowNextEmail(false);
+      setShowNextPassword(false);
       await loadPortalUsers();
       if (syncError) {
         notify('info', `Updated local Admin credentials (${syncError})`);
       } else {
-        notify('success', `Admin login updated to ${credential.email}.`);
+        notify('success', 'Admin login credentials updated.');
       }
     } finally {
       setIsUpdatingCreds(false);
@@ -786,6 +815,7 @@ export function AdminPanelApp() {
 
               <form
                 onSubmit={hasExistingAdmin ? handleLoginAdmin : handleSetupAdmin}
+                autoComplete="off"
                 className="space-y-4"
               >
                 {!hasExistingAdmin && (
@@ -828,14 +858,26 @@ export function AdminPanelApp() {
                     />
                     <input
                       id="admn-email"
-                      type="email"
-                      autoComplete="email"
+                      type={showEmail ? 'email' : 'password'}
+                      autoComplete="off"
                       required
                       value={emailInput}
                       onChange={(e) => setEmailInput(e.target.value)}
-                      placeholder="admin@gmail.com"
-                      className="w-full rounded-xl border border-slate-300 bg-white pl-10 pr-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D599F] focus:outline-none focus:ring-2 focus:ring-[#1D599F]/20"
+                      placeholder="Enter Admin Gmail"
+                      className="w-full rounded-xl border border-slate-300 bg-white pl-10 pr-11 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D599F] focus:outline-none focus:ring-2 focus:ring-[#1D599F]/20"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowEmail((prev) => !prev)}
+                      aria-label={showEmail ? 'Hide Admin Gmail' : 'Show Admin Gmail'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-lg text-slate-400 hover:text-slate-700 flex items-center justify-center"
+                    >
+                      {showEmail ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
                 </div>
 
@@ -918,9 +960,43 @@ export function AdminPanelApp() {
                   </span>
                 </button>
               </form>
+
+              {hasExistingAdmin && (
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-500">Want to set a different Gmail or password?</span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetAdmin(true)}
+                    className="font-semibold text-[#1D599F] hover:text-[#083463] hover:underline whitespace-nowrap shrink-0"
+                  >
+                    Set New Admin Login
+                  </button>
+                </div>
+              )}
             </section>
           </div>
         </div>
+
+        <ConfirmDialog
+          open={confirmResetAdmin}
+          title="Set New Admin Gmail & Password"
+          description="This clears the saved Admin login on this browser so you can register a new Admin Gmail and password for /admn. Your school records remain safe."
+          confirmLabel="Continue to Setup"
+          onConfirm={() => {
+            clearAdminCredential();
+            setHasExistingAdmin(false);
+            setAuthError('');
+            setEmailInput('');
+            setPasswordInput('');
+            setConfirmPasswordInput('');
+            setShowEmail(false);
+            setShowPassword(false);
+            setConfirmResetAdmin(false);
+            notify('info', 'Enter your Admin Gmail and password to complete setup.');
+          }}
+          onCancel={() => setConfirmResetAdmin(false)}
+        />
+
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
     );
@@ -1028,7 +1104,7 @@ export function AdminPanelApp() {
       <div className="px-3 py-3 border-t border-white/10 space-y-2">
         <div className="rounded-xl bg-white/10 border border-white/10 px-3 py-2.5">
           <p className="text-xs font-semibold text-white truncate">{adminSession.name}</p>
-          <p className="text-[11px] text-blue-100/75 truncate">{adminSession.email}</p>
+          <p className="text-[11px] text-blue-100/75 truncate">Protected Admin Session</p>
         </div>
 
         <Link
@@ -1341,9 +1417,8 @@ export function AdminPanelApp() {
                     <section className="rounded-xl border border-slate-200/80 bg-white p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                       <div>
                         <p className="text-xs font-medium text-slate-500">
-                          {adminSession.email} · {portalUsers.length} portal user(s) ·{' '}
-                          {state.students.length} students · {state.teachers.length} teachers ·{' '}
-                          {state.feeTransactions.length} fee challans
+                          {portalUsers.length} portal user(s) · {state.students.length} students ·{' '}
+                          {state.teachers.length} teachers · {state.feeTransactions.length} fee challans
                           {lastSyncedAt ? ` · Saved ${lastSyncedAt}` : ''}
                         </p>
                         <h2 className="mt-0.5 font-display text-lg font-bold text-[#083463]">
@@ -1679,7 +1754,7 @@ export function AdminPanelApp() {
                             </p>
                           </div>
 
-                          <form onSubmit={handleUpdateAdminCredentials} className="space-y-3">
+                          <form onSubmit={handleUpdateAdminCredentials} autoComplete="off" className="space-y-3">
                             <div>
                               <label
                                 htmlFor="update-admin-name"
@@ -1704,14 +1779,30 @@ export function AdminPanelApp() {
                               >
                                 Admin Gmail
                               </label>
-                              <input
-                                id="update-admin-email"
-                                type="email"
-                                required
-                                value={nextAdminEmail}
-                                onChange={(e) => setNextAdminEmail(e.target.value)}
-                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
-                              />
+                              <div className="relative">
+                                <input
+                                  id="update-admin-email"
+                                  type={showNextEmail ? 'email' : 'password'}
+                                  autoComplete="off"
+                                  required
+                                  value={nextAdminEmail}
+                                  onChange={(e) => setNextAdminEmail(e.target.value)}
+                                  placeholder="Enter Admin Gmail"
+                                  className="w-full rounded-lg border border-slate-300 bg-white pl-3 pr-10 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowNextEmail((prev) => !prev)}
+                                  aria-label={showNextEmail ? 'Hide Admin Gmail' : 'Show Admin Gmail'}
+                                  className="absolute right-2 top-1/2 -translate-y-1/2 h-7 w-7 rounded-md text-slate-400 hover:text-slate-700 flex items-center justify-center"
+                                >
+                                  {showNextEmail ? (
+                                    <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                </button>
+                              </div>
                             </div>
 
                             <div>
@@ -1721,15 +1812,30 @@ export function AdminPanelApp() {
                               >
                                 New Password
                               </label>
-                              <input
-                                id="update-admin-pass"
-                                type="password"
-                                required
-                                value={nextAdminPassword}
-                                onChange={(e) => setNextAdminPassword(e.target.value)}
-                                placeholder="Minimum 6 characters"
-                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
-                              />
+                              <div className="relative">
+                                <input
+                                  id="update-admin-pass"
+                                  type={showNextPassword ? 'text' : 'password'}
+                                  autoComplete="off"
+                                  required
+                                  value={nextAdminPassword}
+                                  onChange={(e) => setNextAdminPassword(e.target.value)}
+                                  placeholder="Minimum 6 characters"
+                                  className="w-full rounded-lg border border-slate-300 bg-white pl-3 pr-10 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowNextPassword((prev) => !prev)}
+                                  aria-label={showNextPassword ? 'Hide password' : 'Show password'}
+                                  className="absolute right-2 top-1/2 -translate-y-1/2 h-7 w-7 rounded-md text-slate-400 hover:text-slate-700 flex items-center justify-center"
+                                >
+                                  {showNextPassword ? (
+                                    <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                </button>
+                              </div>
                             </div>
 
                             <div>
@@ -1741,7 +1847,8 @@ export function AdminPanelApp() {
                               </label>
                               <input
                                 id="update-admin-confirm"
-                                type="password"
+                                type={showNextPassword ? 'text' : 'password'}
+                                autoComplete="off"
                                 required
                                 value={nextAdminConfirm}
                                 onChange={(e) => setNextAdminConfirm(e.target.value)}

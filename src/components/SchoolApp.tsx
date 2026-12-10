@@ -53,6 +53,7 @@ import {
 } from './OperationsViews';
 import { StudentsView, TeachersView } from './PeopleViews';
 import { FeeReceiptModal, ReportCardModal } from './Printables';
+import { PortalErrorBoundary } from './PortalErrorBoundary';
 import { RegisterSchoolPage } from './RegisterSchoolPage';
 import { type AuthUser, SignInPage } from './SignInPage';
 import { StudentProfileView } from './StudentProfileView';
@@ -66,7 +67,19 @@ function loadSavedUser(): AuthUser | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(AUTH_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as AuthUser) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AuthUser> | null;
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.email !== 'string' || !parsed.email.trim()) {
+      return null;
+    }
+    return {
+      name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name : 'School User',
+      email: parsed.email.trim().toLowerCase(),
+      role: parsed.role || 'admin',
+      roleLabel: typeof parsed.roleLabel === 'string' && parsed.roleLabel ? parsed.roleLabel : 'Admin',
+      linkedStudentId: parsed.linkedStudentId,
+      linkedTeacherId: parsed.linkedTeacherId,
+    };
   } catch {
     return null;
   }
@@ -103,6 +116,14 @@ const ALL_NAV_ITEMS: Array<{
 ];
 
 export function SchoolApp() {
+  return (
+    <PortalErrorBoundary portalLabel="School Portal">
+      <SchoolAppContent />
+    </PortalErrorBoundary>
+  );
+}
+
+function SchoolAppContent() {
   const [isHydrated, setIsHydrated] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [lang, setLang] = useState<AppLanguage>('en');
@@ -134,31 +155,37 @@ export function SchoolApp() {
 
   // Hydrate persisted user session, language, and hash section on client mount
   useEffect(() => {
-    const savedUser = loadSavedUser();
-    setAuthUser(savedUser);
-    setLang(loadSavedLang());
+    let savedUser: AuthUser | null = null;
     try {
-      const hash = window.location.hash.replace('#', '') as NavSection;
-      if (hash && ALL_NAV_ITEMS.some((item) => item.id === hash)) {
-        setActiveSection(hash);
+      savedUser = loadSavedUser();
+      setAuthUser(savedUser);
+      setLang(loadSavedLang());
+      try {
+        const hash = window.location.hash.replace('#', '') as NavSection;
+        if (hash && ALL_NAV_ITEMS.some((item) => item.id === hash)) {
+          setActiveSection(hash);
+        }
+      } catch {
+        // Ignore invalid hash
       }
-    } catch {
-      // Ignore invalid hash
+    } finally {
+      setIsHydrated(true);
     }
-    setIsHydrated(true);
 
     if (savedUser) {
-      void syncUserToSupabase(savedUser).then(({ user: syncedUser }) => {
-        setAuthUser((curr) => {
-          if (!curr || curr.email.toLowerCase() !== syncedUser.email.toLowerCase()) return curr;
-          try {
-            window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(syncedUser));
-          } catch {
-            // Ignore storage errors
-          }
-          return syncedUser;
-        });
-      });
+      void syncUserToSupabase(savedUser)
+        .then(({ user: syncedUser }) => {
+          setAuthUser((curr) => {
+            if (!curr || curr.email.toLowerCase() !== syncedUser.email.toLowerCase()) return curr;
+            try {
+              window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(syncedUser));
+            } catch {
+              // Ignore storage errors
+            }
+            return syncedUser;
+          });
+        })
+        .catch(() => undefined);
     }
   }, []);
 
