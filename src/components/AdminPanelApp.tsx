@@ -160,6 +160,7 @@ function AdminPanelContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [showNextEmail, setShowNextEmail] = useState(false);
   const [showNextPassword, setShowNextPassword] = useState(false);
+  const [authFieldsEditable, setAuthFieldsEditable] = useState(false);
   const [authError, setAuthError] = useState('');
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
 
@@ -397,8 +398,8 @@ function AdminPanelContent() {
       setAuthError('Please enter a valid Admin Gmail address (e.g. yourname@gmail.com).');
       return;
     }
-    if (passwordInput.length < 6) {
-      setAuthError('Admin password must be at least 6 characters.');
+    if (passwordInput.length < 4) {
+      setAuthError('Admin password must be at least 4 characters.');
       return;
     }
     if (passwordInput !== confirmPasswordInput) {
@@ -598,8 +599,8 @@ function AdminPanelContent() {
       notify('error', 'Please enter a valid Admin Gmail address.');
       return;
     }
-    if (nextAdminPassword.length < 6) {
-      notify('error', 'New Admin password must be at least 6 characters.');
+    if (nextAdminPassword.length < 4) {
+      notify('error', 'New Admin password must be at least 4 characters.');
       return;
     }
     if (nextAdminPassword !== nextAdminConfirm) {
@@ -858,8 +859,12 @@ function AdminPanelContent() {
                     />
                     <input
                       id="admn-email"
+                      name="admin_panel_gmail"
                       type={showEmail ? 'email' : 'password'}
                       autoComplete="off"
+                      readOnly={!authFieldsEditable}
+                      onFocus={() => setAuthFieldsEditable(true)}
+                      onPointerDown={() => setAuthFieldsEditable(true)}
                       required
                       value={emailInput}
                       onChange={(e) => setEmailInput(e.target.value)}
@@ -895,12 +900,16 @@ function AdminPanelContent() {
                     />
                     <input
                       id="admn-password"
+                      name="admin_panel_secret"
                       type={showPassword ? 'text' : 'password'}
-                      autoComplete={hasExistingAdmin ? 'current-password' : 'new-password'}
+                      autoComplete="new-password"
+                      readOnly={!authFieldsEditable}
+                      onFocus={() => setAuthFieldsEditable(true)}
+                      onPointerDown={() => setAuthFieldsEditable(true)}
                       required
                       value={passwordInput}
                       onChange={(e) => setPasswordInput(e.target.value)}
-                      placeholder={hasExistingAdmin ? 'Enter password' : 'Minimum 6 characters'}
+                      placeholder={hasExistingAdmin ? 'Enter password' : 'Minimum 4 characters'}
                       className="w-full rounded-xl border border-slate-300 bg-white pl-10 pr-11 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D599F] focus:outline-none focus:ring-2 focus:ring-[#1D599F]/20"
                     />
                     <button
@@ -1820,7 +1829,7 @@ function AdminPanelContent() {
                                   required
                                   value={nextAdminPassword}
                                   onChange={(e) => setNextAdminPassword(e.target.value)}
-                                  placeholder="Minimum 6 characters"
+                                  placeholder="Minimum 4 characters"
                                   className="w-full rounded-lg border border-slate-300 bg-white pl-3 pr-10 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
                                 />
                                 <button

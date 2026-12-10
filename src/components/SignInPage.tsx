@@ -98,6 +98,7 @@ export function SignInPage({
   const [errorMsg, setErrorMsg] = useState('');
   const [resetSent, setResetSent] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [fieldsEditable, setFieldsEditable] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -315,7 +316,7 @@ export function SignInPage({
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-3.5">
+          <form onSubmit={handleSubmit} autoComplete="off" className="space-y-3.5">
             {mode === 'signup' && (
               <div>
                 <label htmlFor="auth-fullname" className="sr-only">
@@ -328,7 +329,9 @@ export function SignInPage({
                   />
                   <input
                     id="auth-fullname"
+                    name="portal_user_fullname"
                     type="text"
+                    autoComplete="off"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Full Name"
@@ -349,11 +352,15 @@ export function SignInPage({
                 />
                 <input
                   id="auth-email"
+                  name="portal_login_gmail"
                   type="email"
-                  autoComplete="email"
+                  autoComplete="off"
+                  readOnly={!fieldsEditable}
+                  onFocus={() => setFieldsEditable(true)}
+                  onPointerDown={() => setFieldsEditable(true)}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email Address"
+                  placeholder="Enter your Gmail or Email"
                   className="w-full rounded-xl border border-slate-300 bg-white pl-10 pr-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D599F] focus:outline-none focus:ring-2 focus:ring-[#1D599F]/20"
                 />
               </div>
@@ -371,11 +378,15 @@ export function SignInPage({
                   />
                   <input
                     id="auth-password"
+                    name="portal_login_secret"
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                    autoComplete="new-password"
+                    readOnly={!fieldsEditable}
+                    onFocus={() => setFieldsEditable(true)}
+                    onPointerDown={() => setFieldsEditable(true)}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Password"
+                    placeholder="Enter your password"
                     className="w-full rounded-xl border border-slate-300 bg-white pl-10 pr-11 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D599F] focus:outline-none focus:ring-2 focus:ring-[#1D599F]/20"
                   />
                   <button
