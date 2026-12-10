@@ -331,10 +331,7 @@ export function SchoolApp() {
   const handleCopyAdminLink = async () => {
     setAdminMenuOpen(false);
     try {
-      const url = new URL(window.location.href);
-      url.searchParams.set('portal', userRole);
-      url.hash = 'dashboard';
-      const linkText = url.toString();
+      const linkText = new URL('/admn', window.location.origin).toString();
 
       let copied = false;
       if (navigator.clipboard?.writeText) {

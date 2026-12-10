@@ -1121,3 +1121,108 @@ export async function fetchSchoolSnapshotFromSupabase(): Promise<Partial<SchoolS
     return null;
   }
 }
+
+export interface PortalUserRecord {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  linkedStudentId?: string | null;
+  linkedTeacherId?: string | null;
+  createdAt?: string;
+}
+
+export async function fetchAllUsersFromSupabase(): Promise<{
+  users: PortalUserRecord[];
+  error: string | null;
+}> {
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, email, name, role, linked_student_id, linked_teacher_id, created_at')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return { users: [], error: error.message };
+    }
+
+    return {
+      users: (data ?? []).map((row) => ({
+        id: String(row.id),
+        email: String(row.email),
+        name: String(row.name),
+        role: (row.role as UserRole) || 'admin',
+        linkedStudentId: row.linked_student_id ?? null,
+        linkedTeacherId: row.linked_teacher_id ?? null,
+        createdAt: row.created_at ? String(row.created_at) : undefined,
+      })),
+      error: null,
+    };
+  } catch (err) {
+    return {
+      users: [],
+      error: err instanceof Error ? err.message : 'Unable to load users from Supabase.',
+    };
+  }
+}
+
+export async function upsertPortalUserInSupabase(payload: {
+  email: string;
+  name: string;
+  role: UserRole;
+}): Promise<{ user: PortalUserRecord | null; error: string | null }> {
+  try {
+    const normalizedEmail = payload.email.trim().toLowerCase();
+    const { data, error } = await supabase
+      .from('users')
+      .upsert(
+        {
+          email: normalizedEmail,
+          name: payload.name.trim() || 'School User',
+          role: payload.role,
+        },
+        { onConflict: 'email' }
+      )
+      .select('id, email, name, role, linked_student_id, linked_teacher_id, created_at')
+      .single();
+
+    if (error) {
+      const msg =
+        error.code === '42501'
+          ? 'Supabase RLS policy is blocking writes on the "users" table.'
+          : error.message;
+      return { user: null, error: msg };
+    }
+
+    return {
+      user: {
+        id: String(data.id),
+        email: String(data.email),
+        name: String(data.name),
+        role: (data.role as UserRole) || payload.role,
+        linkedStudentId: data.linked_student_id ?? null,
+        linkedTeacherId: data.linked_teacher_id ?? null,
+        createdAt: data.created_at ? String(data.created_at) : undefined,
+      },
+      error: null,
+    };
+  } catch (err) {
+    return {
+      user: null,
+      error: err instanceof Error ? err.message : 'Unable to save user.',
+    };
+  }
+}
+
+export async function deletePortalUserFromSupabase(
+  userId: string
+): Promise<{ error: string | null }> {
+  try {
+    const { error } = await supabase.from('users').delete().eq('id', userId);
+    if (error) return { error: error.message };
+    return { error: null };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Unable to delete user.' };
+  }
+}
+
