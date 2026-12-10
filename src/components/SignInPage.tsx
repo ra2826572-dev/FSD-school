@@ -32,7 +32,7 @@ interface SignInPageProps {
   schoolName: string;
   schoolLogoUrl?: string;
   defaultEmail: string;
-  onSignIn: (user: AuthUser, rememberMe: boolean) => void;
+  onSignIn: (user: AuthUser, rememberMe: boolean, mode: 'signin' | 'signup') => Promise<void> | void;
 }
 
 type AuthMode = 'signin' | 'signup' | 'forgot';
@@ -97,9 +97,11 @@ export function SignInPage({
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [resetSent, setResetSent] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg('');
 
     const trimmedEmail = email.trim();
@@ -126,17 +128,23 @@ export function SignInPage({
     const resolved = resolveRoleFromEmail(trimmedEmail, defaultEmail);
     const derivedName = mode === 'signup' ? fullName.trim() : resolved.defaultName;
 
-    onSignIn(
-      {
-        name: derivedName,
-        email: trimmedEmail,
-        role: resolved.role,
-        roleLabel: resolved.roleLabel,
-        linkedStudentId: resolved.linkedStudentId,
-        linkedTeacherId: resolved.linkedTeacherId,
-      },
-      rememberMe
-    );
+    setIsSubmitting(true);
+    try {
+      await onSignIn(
+        {
+          name: derivedName,
+          email: trimmedEmail,
+          role: resolved.role,
+          roleLabel: resolved.roleLabel,
+          linkedStudentId: resolved.linkedStudentId,
+          linkedTeacherId: resolved.linkedTeacherId,
+        },
+        rememberMe,
+        mode
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const switchMode = (nextMode: AuthMode) => {
@@ -409,11 +417,14 @@ export function SignInPage({
 
             <button
               type="submit"
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#062E78] hover:bg-[#093D9E] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D599F]"
+              disabled={isSubmitting}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#062E78] hover:bg-[#093D9E] disabled:opacity-65 disabled:cursor-not-allowed px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D599F]"
             >
               <LogIn className="w-4 h-4" aria-hidden="true" />
               <span>
-                {mode === 'signin'
+                {isSubmitting
+                  ? 'Please wait...'
+                  : mode === 'signin'
                   ? 'Sign In'
                   : mode === 'signup'
                   ? 'Create Account'

@@ -38,6 +38,30 @@ import {
   getKarachiTimeString,
   SHORT_MONTH_NAMES,
 } from '../utils/dateKarachi';
+import {
+  clearSchoolDataInSupabase,
+  deleteExamFromSupabase,
+  deleteStudentFromSupabase,
+  deleteTeacherAttendanceFromSupabase,
+  deleteTeacherFromSupabase,
+  deleteTeacherSalaryFromSupabase,
+  fetchSchoolSnapshotFromSupabase,
+  markAllAnnouncementsReadInSupabase,
+  pushFullStateToSupabase,
+  syncAnnouncementToSupabase,
+  syncAttendanceSessionToSupabase,
+  syncClassToSupabase,
+  syncExamMarkToSupabase,
+  syncExamToSupabase,
+  syncFeeTransactionToSupabase,
+  syncLibraryBookToSupabase,
+  syncSchoolSettingsToSupabase,
+  syncStudentToSupabase,
+  syncTeacherAttendanceToSupabase,
+  syncTeacherSalaryToSupabase,
+  syncTeacherToSupabase,
+  syncTimetableSlotToSupabase,
+} from '../lib/supabaseSync';
 
 function getStorageKey(userEmail?: string): string {
   const normalized = userEmail?.trim().toLowerCase();
@@ -198,10 +222,15 @@ export function useSchoolStore(userEmail?: string) {
   }));
 
   const state = store.state;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const syncedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (store.key !== storageKey) {
-      setStore({ key: storageKey, state: loadSchoolState(storageKey, userEmail) });
+      const loaded = loadSchoolState(storageKey, userEmail);
+      stateRef.current = loaded;
+      setStore({ key: storageKey, state: loaded });
     }
   }, [storageKey, store.key, userEmail]);
 
@@ -222,6 +251,7 @@ export function useSchoolStore(userEmail?: string) {
         const base =
           curr.key === activeKey ? curr.state : loadSchoolState(activeKey, activeEmail);
         const next = typeof updater === 'function' ? updater(base) : updater;
+        stateRef.current = next;
         try {
           window.localStorage.setItem(activeKey, JSON.stringify(next));
         } catch {
@@ -233,11 +263,95 @@ export function useSchoolStore(userEmail?: string) {
     []
   );
 
+  // Hydrate or backfill with Supabase once per active user workspace
+  useEffect(() => {
+    if (store.key !== storageKey || !userEmail) return;
+    if (syncedKeyRef.current === storageKey) return;
+    syncedKeyRef.current = storageKey;
+
+    let cancelled = false;
+    void fetchSchoolSnapshotFromSupabase().then((snapshot) => {
+      if (cancelled) return;
+      const current = stateRef.current;
+      if (snapshot) {
+        const today = getKarachiDateString();
+        const nextClasses = snapshot.classes ?? current.classes;
+        const nextStudents = snapshot.students ?? current.students;
+        const nextSessions = snapshot.attendanceSessions ?? current.attendanceSessions;
+        const nextRecords = snapshot.attendanceRecords ?? current.attendanceRecords;
+        setState((prev) => ({
+          ...prev,
+          ...snapshot,
+          settings: snapshot.settings
+            ? {
+                ...prev.settings,
+                ...snapshot.settings,
+                isRegistered: snapshot.settings.isRegistered || prev.settings.isRegistered,
+              }
+            : prev.settings,
+          attendanceHistory30d:
+            nextSessions.length > 0
+              ? deriveAttendanceHistory30d(nextSessions, today)
+              : prev.attendanceHistory30d,
+          classAttendance:
+            nextClasses.length > 0
+              ? deriveClassAttendanceEntries(nextClasses, nextSessions, nextStudents, today)
+              : prev.classAttendance,
+          attendanceRecords: nextRecords,
+        }));
+      } else if (
+        current.settings.isRegistered ||
+        current.students.length > 0 ||
+        current.teachers.length > 0 ||
+        current.teacherAttendance.length > 0
+      ) {
+        void pushFullStateToSupabase(current);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [storageKey, store.key, userEmail, setState]);
+
   const refreshStore = useCallback(() => {
     const activeKey = storageKeyRef.current;
     const activeEmail = userEmailRef.current;
-    setStore({ key: activeKey, state: loadSchoolState(activeKey, activeEmail) });
-  }, []);
+    const loaded = loadSchoolState(activeKey, activeEmail);
+    stateRef.current = loaded;
+    setStore({ key: activeKey, state: loaded });
+
+    if (activeEmail) {
+      void fetchSchoolSnapshotFromSupabase().then((snapshot) => {
+        if (!snapshot) return;
+        const today = getKarachiDateString();
+        setState((prev) => {
+          const nextClasses = snapshot.classes ?? prev.classes;
+          const nextStudents = snapshot.students ?? prev.students;
+          const nextSessions = snapshot.attendanceSessions ?? prev.attendanceSessions;
+          return {
+            ...prev,
+            ...snapshot,
+            settings: snapshot.settings
+              ? {
+                  ...prev.settings,
+                  ...snapshot.settings,
+                  isRegistered: snapshot.settings.isRegistered || prev.settings.isRegistered,
+                }
+              : prev.settings,
+            attendanceHistory30d:
+              nextSessions.length > 0
+                ? deriveAttendanceHistory30d(nextSessions, today)
+                : prev.attendanceHistory30d,
+            classAttendance:
+              nextClasses.length > 0
+                ? deriveClassAttendanceEntries(nextClasses, nextSessions, nextStudents, today)
+                : prev.classAttendance,
+          };
+        });
+      });
+    }
+  }, [setState]);
 
   const metrics = useMemo(() => {
     const totalStudents = state.students.length;
@@ -379,31 +493,43 @@ export function useSchoolStore(userEmail?: string) {
 
   const addStudent = useCallback(
     (student: Omit<StudentRecord, 'id'>) => {
+      const ts = Date.now();
+      const newStudent: StudentRecord = {
+        ...student,
+        id: `stu-${ts}`,
+        documents: student.documents ?? [
+          {
+            id: `doc-${ts}-1`,
+            title: 'NADRA B-Form Copy',
+            status: 'Pending',
+            updatedAt: 'Today',
+          },
+          {
+            id: `doc-${ts}-2`,
+            title: 'Admission Form',
+            status: 'Verified',
+            updatedAt: 'Today',
+          },
+        ],
+      };
+      const prevSnapshot = stateRef.current;
+      const classExists = prevSnapshot.classes.some((c) => c.className === student.grade);
+      const createdClass: SchoolClassRecord | null = classExists
+        ? null
+        : {
+            id: `cls-${student.grade.toLowerCase().replace(/\s+/g, '-')}`,
+            className: student.grade,
+            classTeacher: 'Class Teacher',
+          };
+
       setState((prev) => {
-        const newStudent: StudentRecord = {
-          ...student,
-          id: `stu-${Date.now()}`,
-          documents: student.documents ?? [
-            {
-              id: `doc-${Date.now()}-1`,
-              title: 'NADRA B-Form Copy',
-              status: 'Pending',
-              updatedAt: 'Today',
-            },
-            {
-              id: `doc-${Date.now()}-2`,
-              title: 'Admission Form',
-              status: 'Verified',
-              updatedAt: 'Today',
-            },
-          ],
-        };
-        const classExists = prev.classes.some((c) => c.className === student.grade);
-        const nextClasses: SchoolClassRecord[] = classExists
+        const nextClasses: SchoolClassRecord[] = prev.classes.some(
+          (c) => c.className === student.grade
+        )
           ? prev.classes
           : [
               ...prev.classes,
-              {
+              createdClass ?? {
                 id: `cls-${student.grade.toLowerCase().replace(/\s+/g, '-')}`,
                 className: student.grade,
                 classTeacher: 'Class Teacher',
@@ -423,22 +549,28 @@ export function useSchoolStore(userEmail?: string) {
           ].slice(0, 12),
         };
       });
+
+      void syncStudentToSupabase(newStudent);
+      if (createdClass) {
+        void syncClassToSupabase(createdClass);
+      }
     },
     [setState]
   );
 
   const deleteStudent = useCallback(
     (id: string) => {
+      const target = stateRef.current.students.find((s) => s.id === id);
       setState((prev) => {
-        const target = prev.students.find((s) => s.id === id);
+        const found = prev.students.find((s) => s.id === id);
         return {
           ...prev,
           students: prev.students.filter((s) => s.id !== id),
-          activityLog: target
+          activityLog: found
             ? [
                 makeActivity(
                   'Student Removed',
-                  `${target.name} (${target.rollNo}) removed from roster`,
+                  `${found.name} (${found.rollNo}) removed from roster`,
                   'student'
                 ),
                 ...prev.activityLog,
@@ -446,12 +578,29 @@ export function useSchoolStore(userEmail?: string) {
             : prev.activityLog,
         };
       });
+      void deleteStudentFromSupabase(target?.rollNo, id);
     },
     [setState]
   );
 
   const toggleStudentDocument = useCallback(
     (studentId: string, docId: string) => {
+      const existing = stateRef.current.students.find((s) => s.id === studentId);
+      const updatedStudent: StudentRecord | null = existing
+        ? {
+            ...existing,
+            documents: (existing.documents ?? []).map((doc) =>
+              doc.id === docId
+                ? {
+                    ...doc,
+                    status: doc.status === 'Verified' ? 'Pending' : 'Verified',
+                    updatedAt: 'Today',
+                  }
+                : doc
+            ),
+          }
+        : null;
+
       setState((prev) => ({
         ...prev,
         students: prev.students.map((stu) => {
@@ -470,6 +619,10 @@ export function useSchoolStore(userEmail?: string) {
           };
         }),
       }));
+
+      if (updatedStudent) {
+        void syncStudentToSupabase(updatedStudent);
+      }
     },
     [setState]
   );
@@ -479,7 +632,8 @@ export function useSchoolStore(userEmail?: string) {
       teacher: Omit<TeacherRecord, 'id'>,
       salaryOpts?: { month?: string; allowance?: number; deduction?: number }
     ) => {
-      const newId = `tch-${Date.now()}`;
+      const ts = Date.now();
+      const newId = `tch-${ts}`;
       const today = getKarachiDateString();
       const { monthLabel } = getKarachiMonthYear();
       const allowance = Math.max(0, salaryOpts?.allowance ?? 0);
@@ -487,35 +641,33 @@ export function useSchoolStore(userEmail?: string) {
       const salaryMonth = salaryOpts?.month?.trim() || monthLabel;
       const netSalary = Math.max(0, teacher.monthlySalary + allowance - deduction);
 
+      const newTeacher: TeacherRecord = { ...teacher, id: newId };
+      const newAttendance: TeacherAttendanceRecord = {
+        id: `tatt-${newId}-${today}`,
+        teacherId: newId,
+        date: today,
+        status: 'Present',
+        checkIn: getKarachiTimeString(),
+        checkOut: '',
+        updatedAt: `${today} ${getKarachiTimeString()} PKT`,
+      };
+      const newSalary: TeacherSalaryRecord = {
+        id: `sal-${ts}`,
+        teacherId: newId,
+        teacherName: teacher.name,
+        month: salaryMonth,
+        basicSalary: teacher.monthlySalary,
+        allowance,
+        deduction,
+        netSalary,
+        status: 'Pending',
+      };
+
       setState((prev) => ({
         ...prev,
-        teachers: [{ ...teacher, id: newId }, ...prev.teachers],
-        teacherAttendance: [
-          {
-            id: `tatt-${newId}-${today}`,
-            teacherId: newId,
-            date: today,
-            status: 'Present',
-            checkIn: getKarachiTimeString(),
-            checkOut: '',
-            updatedAt: `${today} ${getKarachiTimeString()} PKT`,
-          },
-          ...prev.teacherAttendance,
-        ],
-        teacherSalaries: [
-          {
-            id: `sal-${Date.now()}`,
-            teacherId: newId,
-            teacherName: teacher.name,
-            month: salaryMonth,
-            basicSalary: teacher.monthlySalary,
-            allowance,
-            deduction,
-            netSalary,
-            status: 'Pending',
-          },
-          ...prev.teacherSalaries,
-        ],
+        teachers: [newTeacher, ...prev.teachers],
+        teacherAttendance: [newAttendance, ...prev.teacherAttendance],
+        teacherSalaries: [newSalary, ...prev.teacherSalaries],
         activityLog: [
           makeActivity(
             'Faculty Added',
@@ -525,18 +677,24 @@ export function useSchoolStore(userEmail?: string) {
           ...prev.activityLog,
         ].slice(0, 12),
       }));
+
+      void syncTeacherToSupabase(newTeacher);
+      void syncTeacherAttendanceToSupabase(newAttendance);
+      void syncTeacherSalaryToSupabase(newSalary);
     },
     [setState]
   );
 
   const deleteTeacher = useCallback(
     (id: string) => {
+      const target = stateRef.current.teachers.find((t) => t.id === id);
       setState((prev) => ({
         ...prev,
         teachers: prev.teachers.filter((t) => t.id !== id),
         teacherAttendance: prev.teacherAttendance.filter((a) => a.teacherId !== id),
         teacherSalaries: prev.teacherSalaries.filter((s) => s.teacherId !== id),
       }));
+      void deleteTeacherFromSupabase(target?.employeeId, id);
     },
     [setState]
   );
@@ -551,46 +709,39 @@ export function useSchoolStore(userEmail?: string) {
       remarks?: string;
     }) => {
       const timestamp = `${getKarachiDateString()} ${getKarachiTimeString()} PKT`;
+      const curr = stateRef.current;
+      const existing = curr.teacherAttendance.find(
+        (a) => a.teacherId === payload.teacherId && a.date === payload.date
+      );
+      const nextRecord: TeacherAttendanceRecord = {
+        id: existing ? existing.id : `tatt-${payload.teacherId}-${payload.date}`,
+        teacherId: payload.teacherId,
+        date: payload.date,
+        status: payload.status,
+        checkIn:
+          payload.status === 'Absent'
+            ? ''
+            : payload.checkIn !== undefined
+            ? payload.checkIn
+            : existing?.checkIn || getKarachiTimeString(),
+        checkOut:
+          payload.status === 'Absent'
+            ? ''
+            : payload.checkOut !== undefined
+            ? payload.checkOut
+            : existing?.checkOut || '',
+        remarks:
+          payload.remarks !== undefined
+            ? payload.remarks
+            : existing?.remarks || '',
+        updatedAt: timestamp,
+      };
+
       setState((prev) => {
         const existingIdx = prev.teacherAttendance.findIndex(
           (a) => a.teacherId === payload.teacherId && a.date === payload.date
         );
         const teacher = prev.teachers.find((t) => t.id === payload.teacherId);
-        const defaultCheckIn =
-          payload.status === 'Absent'
-            ? ''
-            : payload.checkIn !== undefined
-            ? payload.checkIn
-            : existingIdx >= 0
-            ? prev.teacherAttendance[existingIdx].checkIn || '08:00'
-            : getKarachiTimeString();
-
-        const nextRecord: TeacherAttendanceRecord = {
-          id:
-            existingIdx >= 0
-              ? prev.teacherAttendance[existingIdx].id
-              : `tatt-${payload.teacherId}-${payload.date}`,
-          teacherId: payload.teacherId,
-          date: payload.date,
-          status: payload.status,
-          checkIn: defaultCheckIn,
-          checkOut:
-            payload.status === 'Absent'
-              ? ''
-              : payload.checkOut !== undefined
-              ? payload.checkOut
-              : existingIdx >= 0
-              ? prev.teacherAttendance[existingIdx].checkOut || ''
-              : '',
-          remarks:
-            payload.remarks !== undefined
-              ? payload.remarks
-              : existingIdx >= 0
-              ? prev.teacherAttendance[existingIdx].remarks || ''
-              : '',
-          updatedAt: timestamp,
-        };
-
         const nextList =
           existingIdx >= 0
             ? prev.teacherAttendance.map((a, idx) => (idx === existingIdx ? nextRecord : a))
@@ -611,6 +762,8 @@ export function useSchoolStore(userEmail?: string) {
             : prev.activityLog,
         };
       });
+
+      void syncTeacherAttendanceToSupabase(nextRecord);
     },
     [setState]
   );
@@ -628,10 +781,12 @@ export function useSchoolStore(userEmail?: string) {
 
   const deleteTeacherAttendance = useCallback(
     (id: string) => {
+      const target = stateRef.current.teacherAttendance.find((a) => a.id === id);
       setState((prev) => ({
         ...prev,
         teacherAttendance: prev.teacherAttendance.filter((a) => a.id !== id),
       }));
+      void deleteTeacherAttendanceFromSupabase(target);
     },
     [setState]
   );
@@ -639,16 +794,14 @@ export function useSchoolStore(userEmail?: string) {
   const addTeacherSalary = useCallback(
     (payload: Omit<TeacherSalaryRecord, 'id' | 'netSalary'>) => {
       const netSalary = Math.max(0, payload.basicSalary + payload.allowance - payload.deduction);
+      const newSalary: TeacherSalaryRecord = {
+        ...payload,
+        id: `sal-${Date.now()}`,
+        netSalary,
+      };
       setState((prev) => ({
         ...prev,
-        teacherSalaries: [
-          {
-            ...payload,
-            id: `sal-${Date.now()}`,
-            netSalary,
-          },
-          ...prev.teacherSalaries,
-        ],
+        teacherSalaries: [newSalary, ...prev.teacherSalaries],
         activityLog: [
           makeActivity(
             'Salary Record Added',
@@ -658,6 +811,7 @@ export function useSchoolStore(userEmail?: string) {
           ...prev.activityLog,
         ].slice(0, 12),
       }));
+      void syncTeacherSalaryToSupabase(newSalary);
     },
     [setState]
   );
@@ -672,6 +826,29 @@ export function useSchoolStore(userEmail?: string) {
         >
       >
     ) => {
+      const existing = stateRef.current.teacherSalaries.find((s) => s.id === salaryId);
+      let updatedSalary: TeacherSalaryRecord | null = null;
+      if (existing) {
+        const basicSalary = patch.basicSalary ?? existing.basicSalary;
+        const allowance = patch.allowance ?? existing.allowance;
+        const deduction = patch.deduction ?? existing.deduction;
+        const nextStatus = patch.status ?? existing.status;
+        const paidDate =
+          nextStatus === 'Paid'
+            ? patch.paidDate || existing.paidDate || getKarachiDateString()
+            : undefined;
+        updatedSalary = {
+          ...existing,
+          ...patch,
+          basicSalary,
+          allowance,
+          deduction,
+          netSalary: Math.max(0, basicSalary + allowance - deduction),
+          status: nextStatus,
+          paidDate,
+        };
+      }
+
       setState((prev) => ({
         ...prev,
         teacherSalaries: prev.teacherSalaries.map((sal) => {
@@ -696,16 +873,22 @@ export function useSchoolStore(userEmail?: string) {
           };
         }),
       }));
+
+      if (updatedSalary) {
+        void syncTeacherSalaryToSupabase(updatedSalary);
+      }
     },
     [setState]
   );
 
   const deleteTeacherSalary = useCallback(
     (salaryId: string) => {
+      const target = stateRef.current.teacherSalaries.find((s) => s.id === salaryId);
       setState((prev) => ({
         ...prev,
         teacherSalaries: prev.teacherSalaries.filter((s) => s.id !== salaryId),
       }));
+      void deleteTeacherSalaryFromSupabase(target);
     },
     [setState]
   );
@@ -722,16 +905,22 @@ export function useSchoolStore(userEmail?: string) {
 
   const addSchoolClass = useCallback(
     (payload: { className: string; classTeacher: string }) => {
+      const cleanName = payload.className.trim();
+      const teacherName = payload.classTeacher.trim() || 'Class Teacher';
+      const existing = stateRef.current.classes.find(
+        (c) => c.className.toLowerCase() === cleanName.toLowerCase()
+      );
+      const classToSync: SchoolClassRecord = existing
+        ? { ...existing, classTeacher: teacherName }
+        : { id: `cls-${Date.now()}`, className: cleanName, classTeacher: teacherName };
+
       setState((prev) => {
-        const cleanName = payload.className.trim();
-        const existing = prev.classes.find(
+        const found = prev.classes.find(
           (c) => c.className.toLowerCase() === cleanName.toLowerCase()
         );
-        if (existing) {
+        if (found) {
           const updatedClasses = prev.classes.map((c) =>
-            c.id === existing.id
-              ? { ...c, classTeacher: payload.classTeacher.trim() || c.classTeacher }
-              : c
+            c.id === found.id ? { ...c, classTeacher: teacherName } : c
           );
           return {
             ...prev,
@@ -744,14 +933,7 @@ export function useSchoolStore(userEmail?: string) {
             ),
           };
         }
-        const nextClasses: SchoolClassRecord[] = [
-          {
-            id: `cls-${Date.now()}`,
-            className: cleanName,
-            classTeacher: payload.classTeacher.trim() || 'Class Teacher',
-          },
-          ...prev.classes,
-        ];
+        const nextClasses: SchoolClassRecord[] = [classToSync, ...prev.classes];
         return {
           ...prev,
           classes: nextClasses,
@@ -763,6 +945,8 @@ export function useSchoolStore(userEmail?: string) {
           ),
         };
       });
+
+      void syncClassToSupabase(classToSync);
     },
     [setState]
   );
@@ -782,8 +966,44 @@ export function useSchoolStore(userEmail?: string) {
       }>;
     }) => {
       const nowLabel = `${getKarachiDateString()} ${getKarachiTimeString()} PKT`;
+      const curr = stateRef.current;
+      const existingSession = curr.attendanceSessions.find(
+        (s) => s.classId === payload.classId && s.attendanceDate === payload.attendanceDate
+      );
+      const sessionId =
+        existingSession?.id ?? `sess-${payload.classId}-${payload.attendanceDate}`;
+      const presentCount = payload.entries.filter((e) => e.status === 'Present').length;
+      const absentCount = payload.entries.filter((e) => e.status === 'Absent').length;
+      const leaveCount = payload.entries.filter((e) => e.status === 'Leave').length;
+
+      const nextSession: AttendanceSessionRecord = {
+        id: sessionId,
+        classId: payload.classId,
+        className: payload.className,
+        classTeacher: payload.classTeacher || 'Class Teacher',
+        attendanceDate: payload.attendanceDate,
+        markedBy: payload.markedBy,
+        createdAt: existingSession?.createdAt ?? nowLabel,
+        totalStudents: payload.entries.length,
+        presentCount,
+        absentCount,
+        leaveCount,
+      };
+      const newEntries: StudentAttendanceEntry[] = payload.entries.map((entry) => ({
+        id: `satt-${payload.classId}-${entry.studentId}-${payload.attendanceDate}`,
+        sessionId,
+        classId: payload.classId,
+        className: payload.className,
+        attendanceDate: payload.attendanceDate,
+        studentId: entry.studentId,
+        studentName: entry.studentName,
+        rollNumber: entry.rollNumber,
+        status: entry.status,
+        updatedAt: nowLabel,
+      }));
+      const needClassInsert = !curr.classes.some((c) => c.id === payload.classId);
+
       setState((prev) => {
-        // Ensure class exists in classes list
         let nextClasses = prev.classes;
         if (!nextClasses.some((c) => c.id === payload.classId)) {
           nextClasses = [
@@ -796,37 +1016,13 @@ export function useSchoolStore(userEmail?: string) {
           ];
         }
 
-        // Prevent duplicate session for same class + date
-        const existingSession = prev.attendanceSessions.find(
-          (s) =>
-            s.classId === payload.classId && s.attendanceDate === payload.attendanceDate
+        const existingPrev = prev.attendanceSessions.find(
+          (s) => s.classId === payload.classId && s.attendanceDate === payload.attendanceDate
         );
-        const sessionId =
-          existingSession?.id ?? `sess-${payload.classId}-${payload.attendanceDate}`;
-
-        const presentCount = payload.entries.filter((e) => e.status === 'Present').length;
-        const absentCount = payload.entries.filter((e) => e.status === 'Absent').length;
-        const leaveCount = payload.entries.filter((e) => e.status === 'Leave').length;
-
-        const nextSession: AttendanceSessionRecord = {
-          id: sessionId,
-          classId: payload.classId,
-          className: payload.className,
-          classTeacher: payload.classTeacher || 'Class Teacher',
-          attendanceDate: payload.attendanceDate,
-          markedBy: payload.markedBy,
-          createdAt: existingSession?.createdAt ?? nowLabel,
-          totalStudents: payload.entries.length,
-          presentCount,
-          absentCount,
-          leaveCount,
-        };
-
-        const nextSessions = existingSession
-          ? prev.attendanceSessions.map((s) => (s.id === sessionId ? nextSession : s))
+        const nextSessions = existingPrev
+          ? prev.attendanceSessions.map((s) => (s.id === existingPrev.id ? nextSession : s))
           : [nextSession, ...prev.attendanceSessions];
 
-        // Prevent duplicate student + class + date records by replacing entries for (classId, attendanceDate)
         const entryStudentIds = new Set(payload.entries.map((e) => e.studentId));
         const filteredOldRecords = prev.attendanceRecords.filter(
           (r) =>
@@ -836,19 +1032,6 @@ export function useSchoolStore(userEmail?: string) {
               entryStudentIds.has(r.studentId)
             ) && r.sessionId !== sessionId
         );
-
-        const newEntries: StudentAttendanceEntry[] = payload.entries.map((entry) => ({
-          id: `satt-${payload.classId}-${entry.studentId}-${payload.attendanceDate}`,
-          sessionId,
-          classId: payload.classId,
-          className: payload.className,
-          attendanceDate: payload.attendanceDate,
-          studentId: entry.studentId,
-          studentName: entry.studentName,
-          rollNumber: entry.rollNumber,
-          status: entry.status,
-          updatedAt: nowLabel,
-        }));
 
         const nextRecords = [...newEntries, ...filteredOldRecords];
         const nextStudents = recalculateStudentPcts(prev.students, nextRecords);
@@ -869,7 +1052,7 @@ export function useSchoolStore(userEmail?: string) {
           ),
           activityLog: [
             makeActivity(
-              existingSession ? 'Attendance Updated' : 'Attendance Marked',
+              existingPrev ? 'Attendance Updated' : 'Attendance Marked',
               `${payload.className} (${payload.attendanceDate}): ${presentCount}/${payload.entries.length} present`,
               'attendance'
             ),
@@ -877,6 +1060,15 @@ export function useSchoolStore(userEmail?: string) {
           ].slice(0, 12),
         };
       });
+
+      if (needClassInsert) {
+        void syncClassToSupabase({
+          id: payload.classId,
+          className: payload.className,
+          classTeacher: payload.classTeacher || 'Class Teacher',
+        });
+      }
+      void syncAttendanceSessionToSupabase(nextSession, newEntries);
     },
     [setState]
   );
@@ -884,16 +1076,38 @@ export function useSchoolStore(userEmail?: string) {
   const updateStudentAttendanceRecord = useCallback(
     (recordId: string, status: StudentAttendanceStatus) => {
       const nowLabel = `${getKarachiDateString()} ${getKarachiTimeString()} PKT`;
+      const curr = stateRef.current;
+      const target = curr.attendanceRecords.find((r) => r.id === recordId);
+      let updatedSessForSync: AttendanceSessionRecord | undefined;
+      let updatedRecordsForSync: StudentAttendanceEntry[] = [];
+
+      if (target) {
+        const mapped = curr.attendanceRecords.map((r) =>
+          r.id === recordId ? { ...r, status, updatedAt: nowLabel } : r
+        );
+        const sess = curr.attendanceSessions.find((s) => s.id === target.sessionId);
+        if (sess) {
+          updatedRecordsForSync = mapped.filter((r) => r.sessionId === sess.id);
+          updatedSessForSync = {
+            ...sess,
+            totalStudents: updatedRecordsForSync.length,
+            presentCount: updatedRecordsForSync.filter((r) => r.status === 'Present').length,
+            absentCount: updatedRecordsForSync.filter((r) => r.status === 'Absent').length,
+            leaveCount: updatedRecordsForSync.filter((r) => r.status === 'Leave').length,
+          };
+        }
+      }
+
       setState((prev) => {
-        const target = prev.attendanceRecords.find((r) => r.id === recordId);
-        if (!target) return prev;
+        const found = prev.attendanceRecords.find((r) => r.id === recordId);
+        if (!found) return prev;
 
         const nextRecords = prev.attendanceRecords.map((r) =>
           r.id === recordId ? { ...r, status, updatedAt: nowLabel } : r
         );
 
         const nextSessions = prev.attendanceSessions.map((sess) => {
-          if (sess.id !== target.sessionId) return sess;
+          if (sess.id !== found.sessionId) return sess;
           const sessRecords = nextRecords.filter((r) => r.sessionId === sess.id);
           return {
             ...sess,
@@ -922,13 +1136,17 @@ export function useSchoolStore(userEmail?: string) {
           activityLog: [
             makeActivity(
               'Attendance Record Edited',
-              `${target.studentName} (${target.attendanceDate}) changed to ${status}`,
+              `${found.studentName} (${found.attendanceDate}) changed to ${status}`,
               'attendance'
             ),
             ...prev.activityLog,
           ].slice(0, 12),
         };
       });
+
+      if (updatedSessForSync) {
+        void syncAttendanceSessionToSupabase(updatedSessForSync, updatedRecordsForSync);
+      }
     },
     [setState]
   );
@@ -1011,6 +1229,23 @@ export function useSchoolStore(userEmail?: string) {
 
   const recordFeePayment = useCallback(
     (id: string, paymentAmount: number, discountAmount: number) => {
+      const existing = stateRef.current.feeTransactions.find((tx) => tx.id === id);
+      let updatedTxForSync: FeeTransaction | null = null;
+      if (existing) {
+        const discount = Math.max(0, Math.min(existing.amount, discountAmount));
+        const netPayable = Math.max(0, existing.amount - discount);
+        const nextPaid = Math.min(netPayable, (existing.paidAmount || 0) + Math.max(0, paymentAmount));
+        const nextStatus: FeeTransaction['status'] =
+          nextPaid >= netPayable ? 'Collected' : nextPaid > 0 ? 'Partial' : existing.status;
+        updatedTxForSync = {
+          ...existing,
+          discount,
+          paidAmount: nextPaid,
+          paidDate: getKarachiDateString(),
+          status: nextStatus,
+        };
+      }
+
       setState((prev) => {
         let logEntry: ActivityLogItem | null = null;
         const updatedFees = prev.feeTransactions.map((tx) => {
@@ -1046,15 +1281,20 @@ export function useSchoolStore(userEmail?: string) {
           activityLog: logEntry ? [logEntry, ...prev.activityLog].slice(0, 12) : prev.activityLog,
         };
       });
+
+      if (updatedTxForSync) {
+        void syncFeeTransactionToSupabase(updatedTxForSync);
+      }
     },
     [setState]
   );
 
   const addFeeTransaction = useCallback(
     (tx: Omit<FeeTransaction, 'id'>) => {
+      const newTx: FeeTransaction = { ...tx, id: `fee-${Date.now()}` };
       setState((prev) => ({
         ...prev,
-        feeTransactions: [{ ...tx, id: `fee-${Date.now()}` }, ...prev.feeTransactions],
+        feeTransactions: [newTx, ...prev.feeTransactions],
         activityLog: [
           makeActivity(
             'Fee Challan Created',
@@ -1064,30 +1304,35 @@ export function useSchoolStore(userEmail?: string) {
           ...prev.activityLog,
         ].slice(0, 12),
       }));
+      void syncFeeTransactionToSupabase(newTx);
     },
     [setState]
   );
 
   const addExam = useCallback(
     (exam: Omit<ExamSchedule, 'id'>) => {
+      const newExam: ExamSchedule = { ...exam, id: `exm-${Date.now()}` };
       setState((prev) => ({
         ...prev,
-        exams: [...prev.exams, { ...exam, id: `exm-${Date.now()}` }],
+        exams: [...prev.exams, newExam],
         activityLog: [
           makeActivity('Exam Scheduled', `${exam.title} on ${exam.date}`, 'exam'),
           ...prev.activityLog,
         ].slice(0, 12),
       }));
+      void syncExamToSupabase(newExam);
     },
     [setState]
   );
 
   const deleteExam = useCallback(
     (id: string) => {
+      const target = stateRef.current.exams.find((e) => e.id === id);
       setState((prev) => ({
         ...prev,
         exams: prev.exams.filter((e) => e.id !== id),
       }));
+      void deleteExamFromSupabase(target);
     },
     [setState]
   );
@@ -1101,6 +1346,15 @@ export function useSchoolStore(userEmail?: string) {
       grade: string;
       subjects: SubjectMarks;
     }) => {
+      const curr = stateRef.current;
+      const existingMark = curr.examMarks.find(
+        (m) => m.examId === payload.examId && m.studentId === payload.studentId
+      );
+      const savedMark: ExamMarkRecord = existingMark
+        ? { ...existingMark, ...payload }
+        : { id: `mrk-${Date.now()}`, ...payload };
+      const parentExam = curr.exams.find((e) => e.id === payload.examId);
+
       setState((prev) => {
         const existingIdx = prev.examMarks.findIndex(
           (m) => m.examId === payload.examId && m.studentId === payload.studentId
@@ -1108,7 +1362,7 @@ export function useSchoolStore(userEmail?: string) {
         const nextMarks: ExamMarkRecord[] =
           existingIdx >= 0
             ? prev.examMarks.map((m, i) => (i === existingIdx ? { ...m, ...payload } : m))
-            : [{ id: `mrk-${Date.now()}`, ...payload }, ...prev.examMarks];
+            : [savedMark, ...prev.examMarks];
 
         return {
           ...prev,
@@ -1119,23 +1373,24 @@ export function useSchoolStore(userEmail?: string) {
           ].slice(0, 12),
         };
       });
+
+      void syncExamMarkToSupabase(savedMark, parentExam);
     },
     [setState]
   );
 
   const addAnnouncement = useCallback(
     (announcement: Omit<Announcement, 'id'>) => {
+      const newAnn: Announcement = { ...announcement, id: `ann-${Date.now()}`, unread: true };
       setState((prev) => ({
         ...prev,
-        announcements: [
-          { ...announcement, id: `ann-${Date.now()}`, unread: true },
-          ...prev.announcements,
-        ],
+        announcements: [newAnn, ...prev.announcements],
         activityLog: [
           makeActivity('Notice Published', announcement.title, 'notice'),
           ...prev.activityLog,
         ].slice(0, 12),
       }));
+      void syncAnnouncementToSupabase(newAnn);
     },
     [setState]
   );
@@ -1145,6 +1400,7 @@ export function useSchoolStore(userEmail?: string) {
       ...prev,
       announcements: prev.announcements.map((a) => ({ ...a, unread: false })),
     }));
+    void markAllAnnouncementsReadInSupabase();
   }, [setState]);
 
   const sendSmsAlert = useCallback(
@@ -1179,26 +1435,64 @@ export function useSchoolStore(userEmail?: string) {
 
   const addTimetableSlot = useCallback(
     (slot: Omit<TimetableSlot, 'id'>) => {
+      const newSlot: TimetableSlot = { ...slot, id: `tt-${Date.now()}` };
       setState((prev) => ({
         ...prev,
-        timetable: [...prev.timetable, { ...slot, id: `tt-${Date.now()}` }],
+        timetable: [...prev.timetable, newSlot],
       }));
+      void syncTimetableSlotToSupabase(newSlot);
     },
     [setState]
   );
 
   const addLibraryBook = useCallback(
     (book: Omit<LibraryBook, 'id'>) => {
+      const newBook: LibraryBook = { ...book, id: `lib-${Date.now()}` };
       setState((prev) => ({
         ...prev,
-        libraryBooks: [{ ...book, id: `lib-${Date.now()}` }, ...prev.libraryBooks],
+        libraryBooks: [newBook, ...prev.libraryBooks],
       }));
+      void syncLibraryBookToSupabase(newBook);
     },
     [setState]
   );
 
   const toggleLibraryBookIssue = useCallback(
     (id: string, issueInput?: string | BookIssueDetails) => {
+      const existing = stateRef.current.libraryBooks.find((b) => b.id === id);
+      let updatedBookForSync: LibraryBook | null = null;
+
+      if (existing) {
+        if (existing.issuedTo) {
+          updatedBookForSync = {
+            ...existing,
+            issuedTo: undefined,
+            issueDetails: undefined,
+            copiesAvailable: Math.min(existing.copiesTotal, existing.copiesAvailable + 1),
+          };
+        } else {
+          const todayIso = getKarachiDateString();
+          const dueIso = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+          const details: BookIssueDetails =
+            typeof issueInput === 'object' && issueInput !== null
+              ? issueInput
+              : {
+                  studentName:
+                    typeof issueInput === 'string' && issueInput.trim()
+                      ? issueInput.trim()
+                      : 'Student Borrower',
+                  issueDate: todayIso,
+                  dueDate: dueIso,
+                };
+          updatedBookForSync = {
+            ...existing,
+            issuedTo: details.studentName,
+            issueDetails: details,
+            copiesAvailable: Math.max(0, existing.copiesAvailable - 1),
+          };
+        }
+      }
+
       setState((prev) => ({
         ...prev,
         libraryBooks: prev.libraryBooks.map((book) => {
@@ -1234,44 +1528,55 @@ export function useSchoolStore(userEmail?: string) {
           };
         }),
       }));
+
+      if (updatedBookForSync) {
+        void syncLibraryBookToSupabase(updatedBookForSync);
+      }
     },
     [setState]
   );
 
   const updateSettings = useCallback(
     (nextSettings: Partial<SchoolSettings>) => {
+      const merged: SchoolSettings = {
+        ...stateRef.current.settings,
+        ...nextSettings,
+      };
       setState((prev) => ({
         ...prev,
         settings: { ...prev.settings, ...nextSettings },
       }));
+      void syncSchoolSettingsToSupabase(merged);
     },
     [setState]
   );
 
   const clearAllData = useCallback(() => {
-    setState((prev) =>
-      createEmptySchoolState({
-        schoolName: prev.settings.schoolName,
-        schoolLogoUrl: prev.settings.schoolLogoUrl,
-        contactPhone: prev.settings.contactPhone,
-        address: prev.settings.address,
-        contactEmail: prev.settings.contactEmail,
-        isRegistered: prev.settings.isRegistered,
-      })
-    );
+    const curr = stateRef.current;
+    const empty = createEmptySchoolState({
+      schoolName: curr.settings.schoolName,
+      schoolLogoUrl: curr.settings.schoolLogoUrl,
+      contactPhone: curr.settings.contactPhone,
+      address: curr.settings.address,
+      contactEmail: curr.settings.contactEmail,
+      isRegistered: curr.settings.isRegistered,
+    });
+    setState(empty);
+    void clearSchoolDataInSupabase();
   }, [setState]);
 
   const loadDemoData = useCallback(() => {
-    setState((prev) =>
-      createDemoSchoolState({
-        schoolName: prev.settings.schoolName,
-        schoolLogoUrl: prev.settings.schoolLogoUrl,
-        contactPhone: prev.settings.contactPhone,
-        address: prev.settings.address,
-        contactEmail: prev.settings.contactEmail,
-        isRegistered: true,
-      })
-    );
+    const curr = stateRef.current;
+    const demo = createDemoSchoolState({
+      schoolName: curr.settings.schoolName,
+      schoolLogoUrl: curr.settings.schoolLogoUrl,
+      contactPhone: curr.settings.contactPhone,
+      address: curr.settings.address,
+      contactEmail: curr.settings.contactEmail,
+      isRegistered: true,
+    });
+    setState(demo);
+    void pushFullStateToSupabase(demo);
   }, [setState]);
 
   return {

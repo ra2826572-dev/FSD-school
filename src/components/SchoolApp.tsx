@@ -31,6 +31,7 @@ import {
 import { TRANSLATIONS } from '../data/i18n';
 import { formatPKR } from '../data/initialSchoolData';
 import { useSchoolStore } from '../hooks/useSchoolStore';
+import { syncUserToSupabase } from '../lib/supabaseSync';
 import type {
   AppLanguage,
   ExamMarkRecord,
@@ -133,7 +134,8 @@ export function SchoolApp() {
 
   // Hydrate persisted user session, language, and hash section on client mount
   useEffect(() => {
-    setAuthUser(loadSavedUser());
+    const savedUser = loadSavedUser();
+    setAuthUser(savedUser);
     setLang(loadSavedLang());
     try {
       const hash = window.location.hash.replace('#', '') as NavSection;
@@ -144,6 +146,20 @@ export function SchoolApp() {
       // Ignore invalid hash
     }
     setIsHydrated(true);
+
+    if (savedUser) {
+      void syncUserToSupabase(savedUser).then(({ user: syncedUser }) => {
+        setAuthUser((curr) => {
+          if (!curr || curr.email.toLowerCase() !== syncedUser.email.toLowerCase()) return curr;
+          try {
+            window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(syncedUser));
+          } catch {
+            // Ignore storage errors
+          }
+          return syncedUser;
+        });
+      });
+    }
   }, []);
 
   const {
@@ -263,18 +279,31 @@ export function SchoolApp() {
     notify('info', next === 'ur' ? 'زبان اردو (RTL) میں تبدیل ہو گئی' : 'Switched language to English (LTR).');
   };
 
-  const handleSignIn = (user: AuthUser, _rememberMe: boolean) => {
-    setAuthUser(user);
+  const handleSignIn = async (
+    user: AuthUser,
+    _rememberMe: boolean,
+    authMode: 'signin' | 'signup' = 'signin'
+  ) => {
+    const { user: syncedUser, error } = await syncUserToSupabase(user, {
+      overwriteProfile: authMode === 'signup',
+    });
+
+    setAuthUser(syncedUser);
     setShowSchoolSetup(false);
     setActiveSection('dashboard');
     setSelectedStudentId(null);
     try {
       // Persist active session until user explicitly logs out
-      window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
+      window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(syncedUser));
     } catch {
       // Ignore storage errors
     }
-    notify('success', `Signed in as ${user.name} (${t.roles[user.role]}).`);
+
+    if (error) {
+      notify('error', `Signed in locally, but Supabase save failed: ${error}`);
+    } else {
+      notify('success', `Signed in as ${syncedUser.name} (${t.roles[syncedUser.role]}).`);
+    }
   };
 
   const handleSignOut = () => {
