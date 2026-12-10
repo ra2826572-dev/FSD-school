@@ -63,11 +63,27 @@ import {
   syncTimetableSlotToSupabase,
 } from '../lib/supabaseSync';
 
-function getStorageKey(userEmail?: string): string {
-  const normalized = userEmail?.trim().toLowerCase();
-  return normalized
-    ? `fsd_school_workspace_v5_${normalized}`
-    : 'fsd_school_workspace_v5_guest';
+const SHARED_SCHOOL_STORAGE_KEY = 'fsd_school_workspace_v5_shared';
+const STORAGE_V5_PREFIX = 'fsd_school_workspace_v5_';
+const STORAGE_V4_PREFIX = 'fsd_school_workspace_v4_';
+
+function getStorageKey(_userEmail?: string): string {
+  return SHARED_SCHOOL_STORAGE_KEY;
+}
+
+function mergeByKey<T>(primary: T[], secondary: T[], getKey: (item: T) => string): T[] {
+  const map = new Map<string, T>();
+  for (const item of primary) {
+    const key = getKey(item);
+    if (key) map.set(key, item);
+  }
+  for (const item of secondary) {
+    const key = getKey(item);
+    if (key && !map.has(key)) {
+      map.set(key, item);
+    }
+  }
+  return Array.from(map.values());
 }
 
 function normalizeTeacherAttendance(rawList: unknown): TeacherAttendanceRecord[] {
@@ -121,6 +137,192 @@ function recalculateStudentPcts(
   });
 }
 
+function normalizeParsedSchoolState(
+  parsed: Partial<SchoolState>,
+  emptyDefaults: SchoolState
+): SchoolState {
+  const students = Array.isArray(parsed.students) ? parsed.students : [];
+  const teachers = Array.isArray(parsed.teachers) ? parsed.teachers : [];
+  const teacherSalaries = Array.isArray(parsed.teacherSalaries) ? parsed.teacherSalaries : [];
+  const classes = Array.isArray(parsed.classes) ? parsed.classes : [];
+  const attendanceSessions = Array.isArray(parsed.attendanceSessions)
+    ? parsed.attendanceSessions
+    : [];
+  const attendanceRecords = Array.isArray(parsed.attendanceRecords)
+    ? parsed.attendanceRecords
+    : [];
+  const feeTransactions = Array.isArray(parsed.feeTransactions) ? parsed.feeTransactions : [];
+  const exams = Array.isArray(parsed.exams) ? parsed.exams : [];
+  const examMarks = Array.isArray(parsed.examMarks) ? parsed.examMarks : [];
+  const announcements = Array.isArray(parsed.announcements) ? parsed.announcements : [];
+  const timetable = Array.isArray(parsed.timetable) ? parsed.timetable : [];
+  const libraryBooks = Array.isArray(parsed.libraryBooks) ? parsed.libraryBooks : [];
+  const smsLogs = Array.isArray(parsed.smsLogs) ? parsed.smsLogs : [];
+  const activityLog = Array.isArray(parsed.activityLog) ? parsed.activityLog : [];
+  const today = getKarachiDateString();
+
+  return {
+    ...emptyDefaults,
+    ...parsed,
+    students,
+    teachers,
+    teacherAttendance: normalizeTeacherAttendance(parsed.teacherAttendance),
+    teacherSalaries,
+    classes,
+    attendanceSessions,
+    attendanceRecords,
+    feeTransactions,
+    exams,
+    examMarks,
+    announcements,
+    timetable,
+    libraryBooks,
+    smsLogs,
+    activityLog,
+    attendanceHistory30d:
+      attendanceSessions.length > 0
+        ? deriveAttendanceHistory30d(attendanceSessions, today)
+        : Array.isArray(parsed.attendanceHistory30d)
+        ? parsed.attendanceHistory30d
+        : [],
+    classAttendance:
+      classes.length > 0
+        ? deriveClassAttendanceEntries(classes, attendanceSessions, students, today)
+        : Array.isArray(parsed.classAttendance)
+        ? parsed.classAttendance
+        : [],
+    settings: {
+      ...emptyDefaults.settings,
+      ...(parsed.settings ?? {}),
+    },
+  };
+}
+
+function mergeSchoolStates(primary: SchoolState, secondary: SchoolState): SchoolState {
+  const today = getKarachiDateString();
+  const students = mergeByKey(
+    primary.students,
+    secondary.students,
+    (s) => s.rollNo?.trim().toLowerCase() || s.id
+  );
+  const teachers = mergeByKey(
+    primary.teachers,
+    secondary.teachers,
+    (t) => t.employeeId?.trim().toLowerCase() || t.id
+  );
+  const classes = mergeByKey(
+    primary.classes,
+    secondary.classes,
+    (c) => c.className.trim().toLowerCase()
+  );
+  const teacherAttendance = mergeByKey(
+    primary.teacherAttendance,
+    secondary.teacherAttendance,
+    (ta) => `${ta.teacherId}__${ta.date}`
+  );
+  const teacherSalaries = mergeByKey(
+    primary.teacherSalaries,
+    secondary.teacherSalaries,
+    (sal) => `${sal.teacherId}__${sal.month.trim().toLowerCase()}`
+  );
+  const attendanceSessions = mergeByKey(
+    primary.attendanceSessions,
+    secondary.attendanceSessions,
+    (sess) => `${sess.classId}__${sess.attendanceDate}`
+  );
+  const attendanceRecords = mergeByKey(
+    primary.attendanceRecords,
+    secondary.attendanceRecords,
+    (r) => `${r.classId}__${r.attendanceDate}__${r.studentId}`
+  );
+  const feeTransactions = mergeByKey(
+    primary.feeTransactions,
+    secondary.feeTransactions,
+    (tx) => tx.receiptNo?.trim().toLowerCase() || tx.id
+  );
+  const exams = mergeByKey(
+    primary.exams,
+    secondary.exams,
+    (ex) => `${ex.title.trim().toLowerCase()}__${ex.date}`
+  );
+  const examMarks = mergeByKey(
+    primary.examMarks,
+    secondary.examMarks,
+    (m) => `${m.examId}__${m.studentId}`
+  );
+  const announcements = mergeByKey(
+    primary.announcements,
+    secondary.announcements,
+    (a) => `${a.title.trim().toLowerCase()}__${a.date}`
+  );
+  const timetable = mergeByKey(
+    primary.timetable,
+    secondary.timetable,
+    (tt) => `${tt.day}__${tt.time}__${tt.gradeSection}__${tt.subject}`
+  );
+  const libraryBooks = mergeByKey(
+    primary.libraryBooks,
+    secondary.libraryBooks,
+    (b) => `${b.title.trim().toLowerCase()}__${b.author.trim().toLowerCase()}`
+  );
+  const smsLogs = mergeByKey(primary.smsLogs, secondary.smsLogs, (l) => l.id);
+  const activityLog = mergeByKey(primary.activityLog, secondary.activityLog, (a) => a.id).slice(0, 20);
+
+  const primarySettings = primary.settings;
+  const secondarySettings = secondary.settings;
+  const chosenSettings: SchoolSettings = primarySettings.isRegistered
+    ? {
+        ...secondarySettings,
+        ...primarySettings,
+        schoolLogoUrl: primarySettings.schoolLogoUrl || secondarySettings.schoolLogoUrl,
+        isRegistered: true,
+      }
+    : secondarySettings.isRegistered
+    ? {
+        ...primarySettings,
+        ...secondarySettings,
+        schoolLogoUrl: secondarySettings.schoolLogoUrl || primarySettings.schoolLogoUrl,
+        isRegistered: true,
+      }
+    : {
+        ...secondarySettings,
+        ...primarySettings,
+        schoolLogoUrl: primarySettings.schoolLogoUrl || secondarySettings.schoolLogoUrl,
+      };
+
+  return {
+    ...primary,
+    settings: chosenSettings,
+    students,
+    teachers,
+    classes,
+    teacherAttendance,
+    teacherSalaries,
+    attendanceSessions,
+    attendanceRecords,
+    feeTransactions,
+    exams,
+    examMarks,
+    announcements,
+    timetable,
+    libraryBooks,
+    smsLogs,
+    activityLog,
+    attendanceHistory30d:
+      attendanceSessions.length > 0
+        ? deriveAttendanceHistory30d(attendanceSessions, today)
+        : primary.attendanceHistory30d.length > 0
+        ? primary.attendanceHistory30d
+        : secondary.attendanceHistory30d,
+    classAttendance:
+      classes.length > 0
+        ? deriveClassAttendanceEntries(classes, attendanceSessions, students, today)
+        : primary.classAttendance.length > 0
+        ? primary.classAttendance
+        : secondary.classAttendance,
+  };
+}
+
 function loadSchoolState(storageKey: string, userEmail?: string): SchoolState {
   const emptyDefaults = createEmptySchoolState({
     isRegistered: false,
@@ -130,59 +332,62 @@ function loadSchoolState(storageKey: string, userEmail?: string): SchoolState {
     return emptyDefaults;
   }
   try {
-    const raw = window.localStorage.getItem(storageKey);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<SchoolState>;
-      const students = Array.isArray(parsed.students) ? parsed.students : [];
-      const classes = Array.isArray(parsed.classes) ? parsed.classes : [];
-      const attendanceSessions = Array.isArray(parsed.attendanceSessions)
-        ? parsed.attendanceSessions
-        : [];
-      const attendanceRecords = Array.isArray(parsed.attendanceRecords)
-        ? parsed.attendanceRecords
-        : [];
-      const today = getKarachiDateString();
+    const rawShared = window.localStorage.getItem(storageKey);
+    let mergedState = rawShared
+      ? normalizeParsedSchoolState(JSON.parse(rawShared) as Partial<SchoolState>, emptyDefaults)
+      : null;
 
-      return {
-        ...emptyDefaults,
-        ...parsed,
-        students,
-        teacherAttendance: normalizeTeacherAttendance(parsed.teacherAttendance),
-        classes,
-        attendanceSessions,
-        attendanceRecords,
-        attendanceHistory30d:
-          attendanceSessions.length > 0
-            ? deriveAttendanceHistory30d(attendanceSessions, today)
-            : Array.isArray(parsed.attendanceHistory30d)
-            ? parsed.attendanceHistory30d
-            : [],
-        classAttendance:
-          classes.length > 0
-            ? deriveClassAttendanceEntries(classes, attendanceSessions, students, today)
-            : Array.isArray(parsed.classAttendance)
-            ? parsed.classAttendance
-            : [],
-        settings: {
-          ...emptyDefaults.settings,
-          ...(parsed.settings ?? {}),
-        },
-      };
+    // Migrate any legacy per-email v5 workspaces into the canonical shared workspace
+    const legacyV5Keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(STORAGE_V5_PREFIX) && k !== storageKey) {
+        legacyV5Keys.push(k);
+      }
+    }
+
+    if (legacyV5Keys.length > 0) {
+      for (const legacyKey of legacyV5Keys) {
+        const legacyRaw = window.localStorage.getItem(legacyKey);
+        if (!legacyRaw) continue;
+        try {
+          const parsedLegacy = normalizeParsedSchoolState(
+            JSON.parse(legacyRaw) as Partial<SchoolState>,
+            emptyDefaults
+          );
+          mergedState = mergedState ? mergeSchoolStates(mergedState, parsedLegacy) : parsedLegacy;
+        } catch {
+          // Ignore malformed legacy entry
+        }
+      }
+      if (mergedState) {
+        window.localStorage.setItem(storageKey, JSON.stringify(mergedState));
+        for (const legacyKey of legacyV5Keys) {
+          window.localStorage.removeItem(legacyKey);
+        }
+      }
+    }
+
+    if (mergedState) {
+      return mergedState;
     }
 
     // Preserve school registration settings from prior v4 storage while clearing stale seeded data
-    const legacyKey = storageKey.replace('_v5_', '_v4_');
-    const legacyRaw = window.localStorage.getItem(legacyKey);
-    if (legacyRaw) {
-      const legacyParsed = JSON.parse(legacyRaw) as Partial<SchoolState>;
-      if (legacyParsed.settings) {
-        return {
-          ...emptyDefaults,
-          settings: {
-            ...emptyDefaults.settings,
-            ...legacyParsed.settings,
-          },
-        };
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(STORAGE_V4_PREFIX)) {
+        const v4Raw = window.localStorage.getItem(k);
+        if (!v4Raw) continue;
+        const v4Parsed = JSON.parse(v4Raw) as Partial<SchoolState>;
+        if (v4Parsed.settings) {
+          return {
+            ...emptyDefaults,
+            settings: {
+              ...emptyDefaults.settings,
+              ...v4Parsed.settings,
+            },
+          };
+        }
       }
     }
 
@@ -206,6 +411,22 @@ function makeActivity(
   };
 }
 
+function stateHasRecords(st: SchoolState): boolean {
+  return (
+    st.settings.isRegistered ||
+    st.students.length > 0 ||
+    st.teachers.length > 0 ||
+    st.teacherAttendance.length > 0 ||
+    st.teacherSalaries.length > 0 ||
+    st.attendanceSessions.length > 0 ||
+    st.feeTransactions.length > 0 ||
+    st.exams.length > 0 ||
+    st.libraryBooks.length > 0 ||
+    st.announcements.length > 0 ||
+    st.timetable.length > 0
+  );
+}
+
 export function useSchoolStore(userEmail?: string) {
   const storageKey = getStorageKey(userEmail);
   const storageKeyRef = useRef(storageKey);
@@ -224,7 +445,7 @@ export function useSchoolStore(userEmail?: string) {
   const state = store.state;
   const stateRef = useRef(state);
   stateRef.current = state;
-  const syncedKeyRef = useRef<string | null>(null);
+  const syncedUserRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (store.key !== storageKey) {
@@ -242,6 +463,29 @@ export function useSchoolStore(userEmail?: string) {
       // Ignore storage quota errors
     }
   }, [storageKey, store]);
+
+  // Keep Dashboard (/) and Admin Panel (/admn) synced in real time across tabs
+  useEffect(() => {
+    const handleStorageChange = (event: StorageEvent) => {
+      if (event.key !== storageKeyRef.current || !event.newValue) return;
+      try {
+        const emptyDefaults = createEmptySchoolState({
+          isRegistered: false,
+          contactEmail: userEmailRef.current || 'admin@fsdschool.edu.pk',
+        });
+        const nextParsed = normalizeParsedSchoolState(
+          JSON.parse(event.newValue) as Partial<SchoolState>,
+          emptyDefaults
+        );
+        stateRef.current = nextParsed;
+        setStore({ key: storageKeyRef.current, state: nextParsed });
+      } catch {
+        // Ignore invalid JSON from external storage updates
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, []);
 
   const setState = useCallback(
     (updater: SchoolState | ((prev: SchoolState) => SchoolState)) => {
@@ -263,48 +507,71 @@ export function useSchoolStore(userEmail?: string) {
     []
   );
 
-  // Hydrate or backfill with Supabase once per active user workspace
+  const applySupabaseSnapshotMerge = useCallback(
+    (snapshot: Partial<SchoolState>) => {
+      const emptyDefaults = createEmptySchoolState({ isRegistered: false });
+      const snapshotState = normalizeParsedSchoolState(snapshot, emptyDefaults);
+      let mergedForPush: SchoolState | null = null;
+      let needsPushToCloud = false;
+
+      setState((prev) => {
+        // Prefer Supabase rows where present, while preserving any unsynced local records
+        const merged = mergeSchoolStates(snapshotState, prev);
+        const finalSettings: SchoolSettings = snapshot.settings
+          ? {
+              ...prev.settings,
+              ...snapshot.settings,
+              schoolLogoUrl: snapshot.settings.schoolLogoUrl || prev.settings.schoolLogoUrl,
+              isRegistered: snapshot.settings.isRegistered || prev.settings.isRegistered,
+            }
+          : prev.settings;
+
+        const finalState: SchoolState = {
+          ...merged,
+          settings: finalSettings,
+        };
+
+        const missingInDb =
+          (prev.settings.isRegistered && !snapshot.settings?.isRegistered) ||
+          prev.students.length > (snapshot.students?.length ?? 0) ||
+          prev.teachers.length > (snapshot.teachers?.length ?? 0) ||
+          prev.feeTransactions.length > (snapshot.feeTransactions?.length ?? 0) ||
+          prev.attendanceSessions.length > (snapshot.attendanceSessions?.length ?? 0) ||
+          prev.teacherSalaries.length > (snapshot.teacherSalaries?.length ?? 0) ||
+          prev.exams.length > (snapshot.exams?.length ?? 0) ||
+          prev.libraryBooks.length > (snapshot.libraryBooks?.length ?? 0) ||
+          prev.announcements.length > (snapshot.announcements?.length ?? 0) ||
+          prev.timetable.length > (snapshot.timetable?.length ?? 0);
+
+        if (missingInDb) {
+          needsPushToCloud = true;
+          mergedForPush = finalState;
+        }
+
+        return finalState;
+      });
+
+      if (needsPushToCloud && mergedForPush) {
+        void pushFullStateToSupabase(mergedForPush);
+      }
+    },
+    [setState]
+  );
+
+  // Hydrate or backfill with Supabase once per active session
   useEffect(() => {
     if (store.key !== storageKey || !userEmail) return;
-    if (syncedKeyRef.current === storageKey) return;
-    syncedKeyRef.current = storageKey;
+    const syncKey = `${storageKey}::${userEmail}`;
+    if (syncedUserRef.current === syncKey) return;
+    syncedUserRef.current = syncKey;
 
     let cancelled = false;
     void fetchSchoolSnapshotFromSupabase().then((snapshot) => {
       if (cancelled) return;
       const current = stateRef.current;
       if (snapshot) {
-        const today = getKarachiDateString();
-        const nextClasses = snapshot.classes ?? current.classes;
-        const nextStudents = snapshot.students ?? current.students;
-        const nextSessions = snapshot.attendanceSessions ?? current.attendanceSessions;
-        const nextRecords = snapshot.attendanceRecords ?? current.attendanceRecords;
-        setState((prev) => ({
-          ...prev,
-          ...snapshot,
-          settings: snapshot.settings
-            ? {
-                ...prev.settings,
-                ...snapshot.settings,
-                isRegistered: snapshot.settings.isRegistered || prev.settings.isRegistered,
-              }
-            : prev.settings,
-          attendanceHistory30d:
-            nextSessions.length > 0
-              ? deriveAttendanceHistory30d(nextSessions, today)
-              : prev.attendanceHistory30d,
-          classAttendance:
-            nextClasses.length > 0
-              ? deriveClassAttendanceEntries(nextClasses, nextSessions, nextStudents, today)
-              : prev.classAttendance,
-          attendanceRecords: nextRecords,
-        }));
-      } else if (
-        current.settings.isRegistered ||
-        current.students.length > 0 ||
-        current.teachers.length > 0 ||
-        current.teacherAttendance.length > 0
-      ) {
+        applySupabaseSnapshotMerge(snapshot);
+      } else if (stateHasRecords(current)) {
         void pushFullStateToSupabase(current);
       }
     });
@@ -312,7 +579,7 @@ export function useSchoolStore(userEmail?: string) {
     return () => {
       cancelled = true;
     };
-  }, [storageKey, store.key, userEmail, setState]);
+  }, [storageKey, store.key, userEmail, applySupabaseSnapshotMerge]);
 
   const refreshStore = useCallback(() => {
     const activeKey = storageKeyRef.current;
@@ -321,37 +588,14 @@ export function useSchoolStore(userEmail?: string) {
     stateRef.current = loaded;
     setStore({ key: activeKey, state: loaded });
 
-    if (activeEmail) {
-      void fetchSchoolSnapshotFromSupabase().then((snapshot) => {
-        if (!snapshot) return;
-        const today = getKarachiDateString();
-        setState((prev) => {
-          const nextClasses = snapshot.classes ?? prev.classes;
-          const nextStudents = snapshot.students ?? prev.students;
-          const nextSessions = snapshot.attendanceSessions ?? prev.attendanceSessions;
-          return {
-            ...prev,
-            ...snapshot,
-            settings: snapshot.settings
-              ? {
-                  ...prev.settings,
-                  ...snapshot.settings,
-                  isRegistered: snapshot.settings.isRegistered || prev.settings.isRegistered,
-                }
-              : prev.settings,
-            attendanceHistory30d:
-              nextSessions.length > 0
-                ? deriveAttendanceHistory30d(nextSessions, today)
-                : prev.attendanceHistory30d,
-            classAttendance:
-              nextClasses.length > 0
-                ? deriveClassAttendanceEntries(nextClasses, nextSessions, nextStudents, today)
-                : prev.classAttendance,
-          };
-        });
-      });
-    }
-  }, [setState]);
+    void fetchSchoolSnapshotFromSupabase().then((snapshot) => {
+      if (snapshot) {
+        applySupabaseSnapshotMerge(snapshot);
+      } else if (stateHasRecords(stateRef.current)) {
+        void pushFullStateToSupabase(stateRef.current);
+      }
+    });
+  }, [applySupabaseSnapshotMerge]);
 
   const metrics = useMemo(() => {
     const totalStudents = state.students.length;
@@ -1561,6 +1805,18 @@ export function useSchoolStore(userEmail?: string) {
       contactEmail: curr.settings.contactEmail,
       isRegistered: curr.settings.isRegistered,
     });
+    if (typeof window !== 'undefined') {
+      const toRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i);
+        if (k && (k.startsWith(STORAGE_V5_PREFIX) || k.startsWith(STORAGE_V4_PREFIX)) && k !== storageKeyRef.current) {
+          toRemove.push(k);
+        }
+      }
+      for (const k of toRemove) {
+        window.localStorage.removeItem(k);
+      }
+    }
     setState(empty);
     void clearSchoolDataInSupabase();
   }, [setState]);
@@ -1578,6 +1834,28 @@ export function useSchoolStore(userEmail?: string) {
     setState(demo);
     void pushFullStateToSupabase(demo);
   }, [setState]);
+
+  const syncNowToSupabase = useCallback(async () => {
+    return pushFullStateToSupabase(stateRef.current);
+  }, []);
+
+  const importFullState = useCallback(
+    async (raw: Partial<SchoolState>) => {
+      const curr = stateRef.current;
+      const defaults = createEmptySchoolState({
+        schoolName: curr.settings.schoolName,
+        schoolLogoUrl: curr.settings.schoolLogoUrl,
+        contactPhone: curr.settings.contactPhone,
+        address: curr.settings.address,
+        contactEmail: curr.settings.contactEmail,
+        isRegistered: curr.settings.isRegistered,
+      });
+      const normalized = normalizeParsedSchoolState(raw, defaults);
+      setState(normalized);
+      return pushFullStateToSupabase(normalized);
+    },
+    [setState]
+  );
 
   return {
     state,
@@ -1615,5 +1893,7 @@ export function useSchoolStore(userEmail?: string) {
     clearAllData,
     loadDemoData,
     refreshStore,
+    syncNowToSupabase,
+    importFullState,
   };
 }

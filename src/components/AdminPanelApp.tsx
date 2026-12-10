@@ -1,39 +1,49 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Banknote,
   BarChart3,
+  Bell,
   BookOpen,
   CalendarCheck2,
   CalendarDays,
   CheckCircle2,
   ClipboardList,
+  CloudUpload,
+  Database,
+  Download,
   Eye,
   EyeOff,
   KeyRound,
+  Languages,
   LayoutDashboard,
   Lock,
   LogOut,
   Mail,
   Menu,
   MessageSquare,
+  Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   School,
   Search,
   Settings,
   ShieldCheck,
   Trash2,
+  Upload,
   User,
   UserCheck,
   UserCog,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
-import { validateEmail, formatPKR } from '../data/initialSchoolData';
+import { TRANSLATIONS } from '../data/i18n';
+import { formatPKR, validateEmail } from '../data/initialSchoolData';
 import { useSchoolStore } from '../hooks/useSchoolStore';
 import {
   type AdminSession,
@@ -48,13 +58,16 @@ import {
   upsertPortalUserInSupabase,
 } from '../lib/supabaseSync';
 import type {
+  AppLanguage,
   ExamMarkRecord,
   ExamSchedule,
   FeeTransaction,
+  SchoolState,
   StudentRecord,
   UserRole,
 } from '../types/school';
 import { AttendanceView, ExamsView, TimetableView } from './AcademicsViews';
+import { AdminPayrollView } from './AdminPayrollView';
 import { ConfirmDialog, PageSkeleton } from './ConfirmDialog';
 import { DashboardView } from './DashboardView';
 import {
@@ -66,9 +79,22 @@ import {
 } from './OperationsViews';
 import { StudentsView, TeachersView } from './PeopleViews';
 import { FeeReceiptModal, ReportCardModal } from './Printables';
+import { RegisterSchoolPage } from './RegisterSchoolPage';
 import { StudentProfileView } from './StudentProfileView';
 import { TeacherAttendanceView } from './TeacherAttendanceView';
 import { ToastContainer, type ToastItem } from './Toast';
+
+const LANG_STORAGE_KEY = 'fsd_lang_pref_v1';
+
+function loadSavedLang(): AppLanguage {
+  if (typeof window === 'undefined') return 'en';
+  try {
+    const raw = window.localStorage.getItem(LANG_STORAGE_KEY);
+    return raw === 'ur' ? 'ur' : 'en';
+  } catch {
+    return 'en';
+  }
+}
 
 type AdminNavSection =
   | 'dashboard'
@@ -79,6 +105,7 @@ type AdminNavSection =
   | 'teacher_attendance'
   | 'attendance'
   | 'fees'
+  | 'payroll'
   | 'exams'
   | 'timetable'
   | 'library'
@@ -98,11 +125,12 @@ const ADMIN_NAV_ITEMS: Array<{
   { id: 'teacher_attendance', label: 'Teacher Attendance', icon: CalendarCheck2 },
   { id: 'attendance', label: 'Student Attendance', icon: CheckCircle2 },
   { id: 'fees', label: 'Fee Management', icon: Banknote },
+  { id: 'payroll', label: 'Faculty Payroll', icon: Wallet },
   { id: 'exams', label: 'Exams & Results', icon: ClipboardList },
   { id: 'timetable', label: 'Timetable', icon: CalendarDays },
   { id: 'library', label: 'Library', icon: BookOpen },
   { id: 'notifications', label: 'Notices & Alerts', icon: MessageSquare },
-  { id: 'reports', label: 'Reports & Payroll', icon: BarChart3 },
+  { id: 'reports', label: 'Reports & Exports', icon: BarChart3 },
   { id: 'settings', label: 'School Settings', icon: Settings },
 ];
 
@@ -110,6 +138,7 @@ export function AdminPanelApp() {
   const [isHydrated, setIsHydrated] = useState(false);
   const [hasExistingAdmin, setHasExistingAdmin] = useState(false);
   const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
+  const [lang, setLang] = useState<AppLanguage>('en');
 
   // Login / first-time setup state
   const [adminNameInput, setAdminNameInput] = useState('School Administrator');
@@ -123,9 +152,20 @@ export function AdminPanelApp() {
   // Admin workspace UI state
   const [activeSection, setActiveSection] = useState<AdminNavSection>('dashboard');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [showSchoolSetup, setShowSchoolSetup] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [headerSearch, setHeaderSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [isLoadingView, setIsLoadingView] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const notifRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
 
   // Printable modals
   const [receiptTarget, setReceiptTarget] = useState<FeeTransaction | null>(null);
@@ -148,6 +188,12 @@ export function AdminPanelApp() {
   const [newUserRole, setNewUserRole] = useState<UserRole>('admin');
   const [isSavingUser, setIsSavingUser] = useState(false);
   const [deleteUserTarget, setDeleteUserTarget] = useState<PortalUserRecord | null>(null);
+  const [editingUser, setEditingUser] = useState<PortalUserRecord | null>(null);
+  const [editUserName, setEditUserName] = useState('');
+  const [editUserRole, setEditUserRole] = useState<UserRole>('admin');
+  const [editLinkedStudentId, setEditLinkedStudentId] = useState('');
+  const [editLinkedTeacherId, setEditLinkedTeacherId] = useState('');
+  const [isUpdatingUserRow, setIsUpdatingUserRow] = useState(false);
 
   // Admin credential update form (inside authenticated panel)
   const [nextAdminName, setNextAdminName] = useState('');
@@ -159,7 +205,21 @@ export function AdminPanelApp() {
   useEffect(() => {
     const stored = loadStoredAdminCredential();
     setHasExistingAdmin(Boolean(stored));
+    setLang(loadSavedLang());
     setIsHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setNotificationsOpen(false);
+      }
+      if (searchRef.current && !searchRef.current.contains(event.target as Node)) {
+        setSearchFocused(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
   const notify = useCallback((type: 'success' | 'error' | 'info', message: string) => {
@@ -185,6 +245,10 @@ export function AdminPanelApp() {
     deleteTeacher,
     upsertTeacherAttendance,
     deleteTeacherAttendance,
+    addTeacherSalary,
+    updateTeacherSalary,
+    deleteTeacherSalary,
+    markTeacherSalaryPaid,
     addSchoolClass,
     saveStudentAttendanceSession,
     updateStudentAttendanceRecord,
@@ -196,6 +260,7 @@ export function AdminPanelApp() {
     deleteExam,
     saveStudentMarks,
     addAnnouncement,
+    markAllAnnouncementsRead,
     sendSmsAlert,
     addTimetableSlot,
     addLibraryBook,
@@ -204,6 +269,8 @@ export function AdminPanelApp() {
     clearAllData,
     loadDemoData,
     refreshStore,
+    syncNowToSupabase,
+    importFullState,
   } = useSchoolStore(adminSession?.email);
 
   const loadPortalUsers = useCallback(async () => {
@@ -218,8 +285,90 @@ export function AdminPanelApp() {
     if (!adminSession) return;
     setNextAdminName(adminSession.name);
     setNextAdminEmail(adminSession.email);
+    refreshStore();
     void loadPortalUsers();
-  }, [adminSession, loadPortalUsers]);
+  }, [adminSession, loadPortalUsers, refreshStore]);
+
+  const handleToggleLanguage = () => {
+    const next: AppLanguage = lang === 'en' ? 'ur' : 'en';
+    setLang(next);
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+    notify(
+      'info',
+      next === 'ur' ? 'زبان اردو (RTL) میں تبدیل ہو گئی' : 'Switched language to English (LTR).'
+    );
+  };
+
+  const handleSyncAllToCloud = async () => {
+    if (isSyncingCloud) return;
+    setIsSyncingCloud(true);
+    const { ok, error } = await syncNowToSupabase();
+    await loadPortalUsers();
+    setIsSyncingCloud(false);
+
+    if (ok) {
+      const nowTime = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setLastSyncedAt(nowTime);
+      notify('success', 'All dashboard and admin records saved to Supabase.');
+    } else {
+      notify('error', error || 'Unable to sync all records to Supabase.');
+    }
+  };
+
+  const handleExportFullBackup = () => {
+    try {
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        schoolName: state.settings.schoolName,
+        data: state,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `school-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+      notify('success', 'Full school backup downloaded (.json).');
+    } catch {
+      notify('error', 'Failed to export backup file.');
+    }
+  };
+
+  const handleImportBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as { data?: Partial<SchoolState> } & Partial<SchoolState>;
+      const candidate = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+      if (!candidate || typeof candidate !== 'object' || !candidate.settings) {
+        notify('error', 'Invalid school backup JSON file.');
+        return;
+      }
+      const { ok, error } = await importFullState(candidate);
+      if (ok) {
+        notify('success', 'Backup restored and saved across Dashboard, Admin Panel & Supabase.');
+      } else {
+        notify('info', `Backup restored locally (${error || 'Supabase sync pending'}).`);
+      }
+    } catch {
+      notify('error', 'Could not read backup file. Ensure it is valid JSON.');
+    }
+  };
 
   const handleSetupAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -304,11 +453,13 @@ export function AdminPanelApp() {
 
   const handleLockAdminPanel = () => {
     setAdminSession(null);
+    setShowSchoolSetup(false);
     setEmailInput('');
     setPasswordInput('');
     setConfirmPasswordInput('');
     setAuthError('');
     setMobileMenuOpen(false);
+    setNotificationsOpen(false);
     setActiveSection('dashboard');
     notify('info', 'Admin Panel locked.');
   };
@@ -351,6 +502,8 @@ export function AdminPanelApp() {
       email: target.email,
       name: target.name,
       role: nextRole,
+      linkedStudentId: target.linkedStudentId,
+      linkedTeacherId: target.linkedTeacherId,
     });
     if (error || !user) {
       notify('error', error || 'Failed to update role.');
@@ -358,6 +511,44 @@ export function AdminPanelApp() {
     }
     setPortalUsers((prev) => prev.map((u) => (u.id === target.id ? user : u)));
     notify('success', `Updated ${target.name} role to ${nextRole}.`);
+  };
+
+  const openEditUserModal = (target: PortalUserRecord) => {
+    setEditingUser(target);
+    setEditUserName(target.name);
+    setEditUserRole(target.role);
+    setEditLinkedStudentId(target.linkedStudentId || '');
+    setEditLinkedTeacherId(target.linkedTeacherId || '');
+  };
+
+  const handleSaveUserEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser || isUpdatingUserRow) return;
+    if (!editUserName.trim()) {
+      notify('error', 'User name is required.');
+      return;
+    }
+
+    setIsUpdatingUserRow(true);
+    const { user, error } = await upsertPortalUserInSupabase({
+      email: editingUser.email,
+      name: editUserName.trim(),
+      role: editUserRole,
+      linkedStudentId:
+        editUserRole === 'student' || editUserRole === 'parent'
+          ? editLinkedStudentId || null
+          : null,
+      linkedTeacherId: editUserRole === 'teacher' ? editLinkedTeacherId || null : null,
+    });
+    setIsUpdatingUserRow(false);
+
+    if (error || !user) {
+      notify('error', error || 'Failed to save user changes.');
+      return;
+    }
+    setPortalUsers((prev) => prev.map((u) => (u.id === editingUser.id ? user : u)));
+    setEditingUser(null);
+    notify('success', `Updated ${user.name} (${user.email}) in Supabase.`);
   };
 
   const handleConfirmDeleteUser = async () => {
@@ -418,12 +609,20 @@ export function AdminPanelApp() {
 
   const handleSelectSection = (section: AdminNavSection) => {
     setMobileMenuOpen(false);
+    setNotificationsOpen(false);
+    setShowSchoolSetup(false);
     setIsLoadingView(true);
     setActiveSection(section);
     if (section !== 'student_profile') {
       setSelectedStudentId(null);
     }
     window.setTimeout(() => setIsLoadingView(false), 110);
+  };
+
+  const handleOpenStudentProfile = (studentId: string) => {
+    setSelectedStudentId(studentId);
+    setActiveSection('student_profile');
+    setMobileMenuOpen(false);
   };
 
   const handleSendFeeReminder = (tx: FeeTransaction) => {
@@ -461,6 +660,8 @@ export function AdminPanelApp() {
     }
     return state.students[0];
   }, [selectedStudentId, state.students]);
+
+  const t = TRANSLATIONS[lang];
 
   if (!isHydrated) {
     return (
@@ -503,9 +704,17 @@ export function AdminPanelApp() {
 
               <div className="relative z-10 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-6 h-6 text-white" aria-hidden="true" />
-                  </div>
+                  {state.settings.schoolLogoUrl ? (
+                    <img
+                      src={state.settings.schoolLogoUrl}
+                      alt={`${state.settings.schoolName} logo`}
+                      className="w-12 h-12 rounded-xl bg-white p-1 object-contain shrink-0"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                      <ShieldCheck className="w-6 h-6 text-white" aria-hidden="true" />
+                    </div>
+                  )}
                   <div>
                     <p className="font-display text-xl font-bold text-white leading-tight">
                       {state.settings.schoolName}
@@ -521,13 +730,13 @@ export function AdminPanelApp() {
                   <span className="block text-[#38BDF8]">Control Panel</span>
                 </h1>
                 <p className="text-sm text-blue-50/90 leading-relaxed max-w-md">
-                  Protected school administration portal for managing portal user accounts, students, faculty payroll, fees, and campus settings.
+                  Full school administration portal synced with the main Dashboard and Supabase across students, faculty, payroll, attendance, fees, exams, and portal users.
                 </p>
 
                 <div className="pt-2 flex flex-wrap items-center gap-4 text-xs text-blue-100/90">
                   <span>Gmail + Password Verified</span>
                   <span aria-hidden="true">·</span>
-                  <span>Supabase Synced</span>
+                  <span>Dashboard Live Synced</span>
                   <span aria-hidden="true">·</span>
                   <span>Session Auto-Locks on Exit</span>
                 </div>
@@ -718,17 +927,69 @@ export function AdminPanelApp() {
   }
 
   // =====================================================================
+  // FULL SCHOOL PROFILE & LOGO REGISTRATION EDITOR INSIDE /admn
+  // =====================================================================
+  if (showSchoolSetup) {
+    return (
+      <>
+        <RegisterSchoolPage
+          authUser={{
+            name: adminSession.name,
+            email: adminSession.email,
+            role: 'admin',
+            roleLabel: 'Admin',
+          }}
+          initialSchoolName={state.settings.schoolName}
+          initialLogoUrl={state.settings.schoolLogoUrl}
+          initialPhone={state.settings.contactPhone}
+          initialAddress={state.settings.address}
+          isEditingExisting={true}
+          onSaveAndContinue={(payload) => {
+            updateSettings({
+              schoolName: payload.schoolName,
+              schoolLogoUrl: payload.schoolLogoUrl,
+              contactPhone: payload.contactPhone,
+              address: payload.address,
+              isRegistered: true,
+            });
+            setShowSchoolSetup(false);
+            notify('success', 'School profile & logo saved to Dashboard and Supabase.');
+          }}
+          onCancelEdit={() => setShowSchoolSetup(false)}
+          onSignOut={handleLockAdminPanel}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  // =====================================================================
   // UNLOCKED ADMIN PANEL WORKSPACE
   // =====================================================================
   const currentNavMeta =
     ADMIN_NAV_ITEMS.find((item) => item.id === activeSection) ?? ADMIN_NAV_ITEMS[0];
 
+  const renderSidebarLogo = () => {
+    if (state.settings.schoolLogoUrl) {
+      return (
+        <img
+          src={state.settings.schoolLogoUrl}
+          alt={`${state.settings.schoolName} logo`}
+          className="w-10 h-10 rounded-lg bg-white p-0.5 object-contain shrink-0"
+        />
+      );
+    }
+    return (
+      <div className="w-10 h-10 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
+        <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+      </div>
+    );
+  };
+
   const renderSidebar = () => (
     <div className="flex flex-col h-full">
       <div className="px-4 pt-6 pb-5 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-lg bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
-          <ShieldCheck className="w-5 h-5" aria-hidden="true" />
-        </div>
+        {renderSidebarLogo()}
         <div className="min-w-0">
           <p className="font-display text-sm font-bold leading-snug text-white truncate">
             {state.settings.schoolName}
@@ -793,10 +1054,22 @@ export function AdminPanelApp() {
   const hasPrintableModalOpen = Boolean(receiptTarget || reportTarget);
 
   return (
-    <div className="min-h-screen bg-[#F4F6F9] text-slate-900">
+    <div dir={lang === 'ur' ? 'rtl' : 'ltr'} className="min-h-screen bg-[#F4F6F9] text-slate-900">
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept="application/json,.json"
+        onChange={(e) => void handleImportBackupFile(e)}
+        className="hidden"
+      />
+
       <div className={`min-h-screen flex ${hasPrintableModalOpen ? 'print:hidden' : ''}`}>
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 bg-gradient-to-b from-[#083463] to-[#052345] select-none z-30 print:hidden">
+        <aside
+          className={`hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 ${
+            lang === 'ur' ? 'lg:right-0' : 'lg:left-0'
+          } bg-gradient-to-b from-[#083463] to-[#052345] select-none z-30 print:hidden`}
+        >
           {renderSidebar()}
         </aside>
 
@@ -823,9 +1096,13 @@ export function AdminPanelApp() {
         )}
 
         {/* Main Content */}
-        <div className="flex-1 flex flex-col min-w-0 lg:pl-60 print:px-0">
-          <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200/90 px-4 sm:px-7 flex items-center justify-between gap-4 print:hidden">
-            <div className="flex items-center gap-3 min-w-0">
+        <div
+          className={`flex-1 flex flex-col min-w-0 ${
+            lang === 'ur' ? 'lg:pr-60' : 'lg:pl-60'
+          } print:px-0`}
+        >
+          <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200/90 px-4 sm:px-7 flex items-center justify-between gap-3 print:hidden">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
@@ -834,7 +1111,7 @@ export function AdminPanelApp() {
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <div className="min-w-0">
+              <div className="min-w-0 shrink-0">
                 <div className="flex items-center gap-2 text-xs text-slate-500">
                   <span>Admin Panel</span>
                   <span aria-hidden="true">/</span>
@@ -850,28 +1127,205 @@ export function AdminPanelApp() {
                     : currentNavMeta.label}
                 </h1>
               </div>
+
+              {/* Quick Search Bar matching Dashboard */}
+              <div ref={searchRef} className="relative hidden md:block flex-1 max-w-xs ml-2">
+                <Search
+                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={headerSearch}
+                  onFocus={() => setSearchFocused(true)}
+                  onChange={(e) => {
+                    setHeaderSearch(e.target.value);
+                    setSearchFocused(true);
+                  }}
+                  placeholder="Search students, teachers..."
+                  className="w-full rounded-lg border border-slate-200 bg-[#F4F7FB] pl-9 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#1D599F] focus:outline-none"
+                />
+
+                {searchFocused && headerSearch.trim().length > 0 && (
+                  <div className="absolute left-0 right-0 mt-1.5 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden z-40">
+                    {(() => {
+                      const q = headerSearch.trim().toLowerCase();
+                      const matchedStudents = state.students
+                        .filter(
+                          (s) =>
+                            s.name.toLowerCase().includes(q) ||
+                            s.rollNo.toLowerCase().includes(q) ||
+                            s.grade.toLowerCase().includes(q)
+                        )
+                        .slice(0, 4);
+                      const matchedTeachers = state.teachers
+                        .filter(
+                          (tch) =>
+                            tch.name.toLowerCase().includes(q) ||
+                            tch.subject.toLowerCase().includes(q)
+                        )
+                        .slice(0, 3);
+
+                      if (matchedStudents.length === 0 && matchedTeachers.length === 0) {
+                        return (
+                          <p className="px-4 py-3 text-xs text-slate-500">
+                            No matching students or teachers found.
+                          </p>
+                        );
+                      }
+
+                      return (
+                        <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                          {matchedStudents.map((stu) => (
+                            <button
+                              key={stu.id}
+                              type="button"
+                              onClick={() => {
+                                setHeaderSearch('');
+                                setSearchFocused(false);
+                                handleOpenStudentProfile(stu.id);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-center justify-between gap-2"
+                            >
+                              <span className="text-xs font-semibold text-slate-800 truncate">
+                                {stu.name}
+                              </span>
+                              <span className="text-[11px] text-slate-500 whitespace-nowrap">
+                                {stu.grade} · {stu.rollNo}
+                              </span>
+                            </button>
+                          ))}
+                          {matchedTeachers.map((tch) => (
+                            <button
+                              key={tch.id}
+                              type="button"
+                              onClick={() => {
+                                setHeaderSearch('');
+                                setSearchFocused(false);
+                                handleSelectSection('teachers');
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-center justify-between gap-2"
+                            >
+                              <span className="text-xs font-semibold text-slate-800 truncate">
+                                {tch.name}
+                              </span>
+                              <span className="text-[11px] text-[#1D599F] whitespace-nowrap">
+                                Teacher · {tch.subject}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleLanguage}
+                aria-label="Toggle English or Urdu language"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-[#083463] whitespace-nowrap shrink-0"
+              >
+                <Languages className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden xl:inline">{lang === 'en' ? 'EN / اردو' : 'اردو / EN'}</span>
+              </button>
+
+              {/* Notifications Popover */}
+              <div className="relative" ref={notifRef}>
+                <button
+                  type="button"
+                  onClick={() => setNotificationsOpen((prev) => !prev)}
+                  aria-label="Toggle notifications"
+                  aria-expanded={notificationsOpen}
+                  className="relative h-9 w-9 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors"
+                >
+                  <Bell className="w-5 h-5" aria-hidden="true" />
+                  {metrics.unreadCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#DC2626] text-[10px] font-bold text-white flex items-center justify-center ring-2 ring-white tabular-nums">
+                      {metrics.unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notificationsOpen && (
+                  <div
+                    className={`absolute ${
+                      lang === 'ur' ? 'left-0' : 'right-0'
+                    } mt-2 w-80 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden z-40`}
+                  >
+                    <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-900">
+                        Notices ({metrics.unreadCount} unread)
+                      </span>
+                      {metrics.unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllAnnouncementsRead}
+                          className="text-xs font-medium text-[#1D599F] hover:underline"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
+                    <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                      {state.announcements.length === 0 ? (
+                        <div className="px-4 py-6 text-center text-xs text-slate-500">
+                          No notifications yet
+                        </div>
+                      ) : (
+                        state.announcements.map((ann) => (
+                          <div
+                            key={ann.id}
+                            className={`px-4 py-3 text-left ${ann.unread ? 'bg-[#F8FBFF]' : 'bg-white'}`}
+                          >
+                            <p className="text-xs font-semibold text-slate-900">{ann.title}</p>
+                            <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                              {ann.date} · {ann.audience}
+                            </p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleSyncAllToCloud()}
+                disabled={isSyncingCloud}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#BFD9FA] bg-[#EAF3FF] hover:bg-[#D7E9FF] disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-[#083463] whitespace-nowrap shrink-0"
+              >
+                <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">
+                  {isSyncingCloud ? 'Saving...' : 'Save All'}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
                   refreshStore();
                   void loadPortalUsers();
-                  notify('success', 'Admin Panel data refreshed.');
+                  notify('success', 'Admin Panel refreshed from Dashboard & Supabase.');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-[#083463] whitespace-nowrap shrink-0"
+                aria-label="Refresh Admin Panel"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-[#083463] whitespace-nowrap shrink-0"
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Refresh</span>
+                <span className="hidden lg:inline">Refresh</span>
               </button>
+
               <button
                 type="button"
                 onClick={handleLockAdminPanel}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#083463] hover:bg-[#0D4480] px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#083463] hover:bg-[#0D4480] px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
               >
                 <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Lock Panel</span>
+                <span className="hidden sm:inline">Lock Panel</span>
               </button>
             </div>
           </header>
@@ -883,38 +1337,58 @@ export function AdminPanelApp() {
               <>
                 {activeSection === 'dashboard' && (
                   <div className="space-y-6">
-                    {/* Quick Admin Control Strip */}
-                    <section className="rounded-xl border border-slate-200/80 bg-white p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                    {/* Quick Admin Control & Sync Bar */}
+                    <section className="rounded-xl border border-slate-200/80 bg-white p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                       <div>
                         <p className="text-xs font-medium text-slate-500">
-                          Signed in as {adminSession.email} · {portalUsers.length} portal user(s)
+                          {adminSession.email} · {portalUsers.length} portal user(s) ·{' '}
+                          {state.students.length} students · {state.teachers.length} teachers ·{' '}
+                          {state.feeTransactions.length} fee challans
+                          {lastSyncedAt ? ` · Saved ${lastSyncedAt}` : ''}
                         </p>
                         <h2 className="mt-0.5 font-display text-lg font-bold text-[#083463]">
-                          Administrator Workspace
+                          Master Administrator Control Center
                         </h2>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => handleSelectSection('portal_users')}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#083463] hover:bg-[#0D4480] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                          onClick={() => void handleSyncAllToCloud()}
+                          disabled={isSyncingCloud}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#083463] hover:bg-[#0D4480] disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
                         >
-                          <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
-                          Manage Portal Users &amp; Security
+                          <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
+                          {isSyncingCloud ? 'Saving All...' : 'Save All to Cloud'}
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleSelectSection('settings')}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
+                          onClick={() => setShowSchoolSetup(true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
                         >
-                          <Settings className="w-3.5 h-3.5" aria-hidden="true" />
-                          School Settings
+                          <School className="w-3.5 h-3.5" aria-hidden="true" />
+                          Edit School &amp; Logo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSection('portal_users')}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
+                        >
+                          <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
+                          Users &amp; Security
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSection('payroll')}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
+                        >
+                          <Wallet className="w-3.5 h-3.5" aria-hidden="true" />
+                          Payroll
                         </button>
                       </div>
                     </section>
 
                     <DashboardView
-                      lang="en"
+                      lang={lang}
                       userName={adminSession.name}
                       schoolName={state.settings.schoolName}
                       userRole="admin"
@@ -989,7 +1463,7 @@ export function AdminPanelApp() {
                               Portal Users Directory (Supabase)
                             </h2>
                             <p className="text-xs text-slate-500">
-                              Accounts saved in the database across Admin, Teacher, Student, and Parent roles.
+                              Manage portal logins, assign roles, and link Student or Teacher profiles.
                             </p>
                           </div>
                           <button
@@ -1110,154 +1584,223 @@ export function AdminPanelApp() {
                                 <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                                   <th className="py-2.5 pr-4">User</th>
                                   <th className="py-2.5 px-4">Role</th>
+                                  <th className="py-2.5 px-4">Linked Profile</th>
                                   <th className="py-2.5 px-4">Joined</th>
                                   <th className="py-2.5 pl-4 text-right">Actions</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100 text-xs">
-                                {filteredPortalUsers.map((u) => (
-                                  <tr key={u.id} className="hover:bg-slate-50/70">
-                                    <td className="py-2.5 pr-4">
-                                      <p className="font-semibold text-slate-900">{u.name}</p>
-                                      <p className="text-slate-500 font-mono text-[11px]">
-                                        {u.email}
-                                      </p>
-                                    </td>
-                                    <td className="py-2.5 px-4">
-                                      <select
-                                        value={u.role}
-                                        onChange={(e) =>
-                                          void handleChangeUserRole(u, e.target.value as UserRole)
-                                        }
-                                        aria-label={`Role for ${u.email}`}
-                                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 capitalize"
-                                      >
-                                        <option value="admin">Admin</option>
-                                        <option value="teacher">Teacher</option>
-                                        <option value="student">Student</option>
-                                        <option value="parent">Parent</option>
-                                      </select>
-                                    </td>
-                                    <td className="py-2.5 px-4 text-slate-500 tabular-nums whitespace-nowrap">
-                                      {u.createdAt
-                                        ? new Date(u.createdAt).toLocaleDateString('en-GB', {
-                                            day: '2-digit',
-                                            month: 'short',
-                                            year: 'numeric',
-                                          })
-                                        : '—'}
-                                    </td>
-                                    <td className="py-2.5 pl-4 text-right">
-                                      <button
-                                        type="button"
-                                        onClick={() => setDeleteUserTarget(u)}
-                                        aria-label={`Delete ${u.email}`}
-                                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-[#DC2626] hover:bg-red-50 whitespace-nowrap"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                        Remove
-                                      </button>
-                                    </td>
-                                  </tr>
-                                ))}
+                                {filteredPortalUsers.map((u) => {
+                                  const linkedStu = u.linkedStudentId
+                                    ? state.students.find((s) => s.id === u.linkedStudentId)
+                                    : undefined;
+                                  const linkedTch = u.linkedTeacherId
+                                    ? state.teachers.find((tch) => tch.id === u.linkedTeacherId)
+                                    : undefined;
+                                  return (
+                                    <tr key={u.id} className="hover:bg-slate-50/70">
+                                      <td className="py-2.5 pr-4">
+                                        <p className="font-semibold text-slate-900">{u.name}</p>
+                                        <p className="text-slate-500 font-mono text-[11px]">
+                                          {u.email}
+                                        </p>
+                                      </td>
+                                      <td className="py-2.5 px-4">
+                                        <select
+                                          value={u.role}
+                                          onChange={(e) =>
+                                            void handleChangeUserRole(u, e.target.value as UserRole)
+                                          }
+                                          aria-label={`Role for ${u.email}`}
+                                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 capitalize"
+                                        >
+                                          <option value="admin">Admin</option>
+                                          <option value="teacher">Teacher</option>
+                                          <option value="student">Student</option>
+                                          <option value="parent">Parent</option>
+                                        </select>
+                                      </td>
+                                      <td className="py-2.5 px-4 text-slate-600">
+                                        {linkedStu
+                                          ? `${linkedStu.name} (${linkedStu.rollNo})`
+                                          : linkedTch
+                                          ? `${linkedTch.name} (${linkedTch.subject})`
+                                          : '—'}
+                                      </td>
+                                      <td className="py-2.5 px-4 text-slate-500 tabular-nums whitespace-nowrap">
+                                        {u.createdAt
+                                          ? new Date(u.createdAt).toLocaleDateString('en-GB', {
+                                              day: '2-digit',
+                                              month: 'short',
+                                              year: 'numeric',
+                                            })
+                                          : '—'}
+                                      </td>
+                                      <td className="py-2.5 pl-4 text-right whitespace-nowrap">
+                                        <div className="inline-flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={() => openEditUserModal(u)}
+                                            aria-label={`Edit ${u.email}`}
+                                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#083463] hover:bg-slate-100"
+                                          >
+                                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                                            Edit
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setDeleteUserTarget(u)}
+                                            aria-label={`Delete ${u.email}`}
+                                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#DC2626] hover:bg-red-50"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                            Remove
+                                          </button>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
                               </tbody>
                             </table>
                           </div>
                         )}
                       </section>
 
-                      {/* Update /admn Login Credentials */}
-                      <section className="lg:col-span-4 rounded-xl border border-slate-200/80 bg-white p-5 space-y-4">
-                        <div>
-                          <h2 className="text-base font-semibold text-slate-900">
-                            Admin Login Credentials
-                          </h2>
-                          <p className="mt-0.5 text-xs text-slate-500">
-                            Update the Gmail and password required to unlock the /admn route.
-                          </p>
-                        </div>
-
-                        <form onSubmit={handleUpdateAdminCredentials} className="space-y-3">
+                      {/* Update /admn Login Credentials + Backup Control */}
+                      <div className="lg:col-span-4 space-y-5">
+                        <section className="rounded-xl border border-slate-200/80 bg-white p-5 space-y-4">
                           <div>
-                            <label
-                              htmlFor="update-admin-name"
-                              className="block text-xs font-medium text-slate-700 mb-1"
-                            >
-                              Admin Display Name
-                            </label>
-                            <input
-                              id="update-admin-name"
-                              type="text"
-                              required
-                              value={nextAdminName}
-                              onChange={(e) => setNextAdminName(e.target.value)}
-                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
-                            />
+                            <h2 className="text-base font-semibold text-slate-900">
+                              Admin Login Credentials
+                            </h2>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              Update the Gmail and password required to unlock the /admn route.
+                            </p>
                           </div>
 
-                          <div>
-                            <label
-                              htmlFor="update-admin-email"
-                              className="block text-xs font-medium text-slate-700 mb-1"
+                          <form onSubmit={handleUpdateAdminCredentials} className="space-y-3">
+                            <div>
+                              <label
+                                htmlFor="update-admin-name"
+                                className="block text-xs font-medium text-slate-700 mb-1"
+                              >
+                                Admin Display Name
+                              </label>
+                              <input
+                                id="update-admin-name"
+                                type="text"
+                                required
+                                value={nextAdminName}
+                                onChange={(e) => setNextAdminName(e.target.value)}
+                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
+                              />
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="update-admin-email"
+                                className="block text-xs font-medium text-slate-700 mb-1"
+                              >
+                                Admin Gmail
+                              </label>
+                              <input
+                                id="update-admin-email"
+                                type="email"
+                                required
+                                value={nextAdminEmail}
+                                onChange={(e) => setNextAdminEmail(e.target.value)}
+                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
+                              />
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="update-admin-pass"
+                                className="block text-xs font-medium text-slate-700 mb-1"
+                              >
+                                New Password
+                              </label>
+                              <input
+                                id="update-admin-pass"
+                                type="password"
+                                required
+                                value={nextAdminPassword}
+                                onChange={(e) => setNextAdminPassword(e.target.value)}
+                                placeholder="Minimum 6 characters"
+                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
+                              />
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="update-admin-confirm"
+                                className="block text-xs font-medium text-slate-700 mb-1"
+                              >
+                                Confirm New Password
+                              </label>
+                              <input
+                                id="update-admin-confirm"
+                                type="password"
+                                required
+                                value={nextAdminConfirm}
+                                onChange={(e) => setNextAdminConfirm(e.target.value)}
+                                placeholder="Re-enter new password"
+                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
+                              />
+                            </div>
+
+                            <button
+                              type="submit"
+                              disabled={isUpdatingCreds}
+                              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#083463] hover:bg-[#0D4480] disabled:opacity-65 px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
                             >
-                              Admin Gmail
-                            </label>
-                            <input
-                              id="update-admin-email"
-                              type="email"
-                              required
-                              value={nextAdminEmail}
-                              onChange={(e) => setNextAdminEmail(e.target.value)}
-                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
-                            />
+                              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                              {isUpdatingCreds ? 'Updating...' : 'Update Admin Credentials'}
+                            </button>
+                          </form>
+                        </section>
+
+                        {/* Full Backup & Cloud Control */}
+                        <section className="rounded-xl border border-slate-200/80 bg-white p-5 space-y-3">
+                          <div>
+                            <h2 className="text-base font-semibold text-slate-900">
+                              Cloud Sync &amp; Full Backup
+                            </h2>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              Export, restore, or push all Dashboard data directly to Supabase.
+                            </p>
                           </div>
 
-                          <div>
-                            <label
-                              htmlFor="update-admin-pass"
-                              className="block text-xs font-medium text-slate-700 mb-1"
+                          <div className="grid grid-cols-1 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleSyncAllToCloud()}
+                              disabled={isSyncingCloud}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#EAF3FF] hover:bg-[#D7E9FF] px-3.5 py-2 text-xs font-semibold text-[#083463]"
                             >
-                              New Password
-                            </label>
-                            <input
-                              id="update-admin-pass"
-                              type="password"
-                              required
-                              value={nextAdminPassword}
-                              onChange={(e) => setNextAdminPassword(e.target.value)}
-                              placeholder="Minimum 6 characters"
-                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
-                            />
-                          </div>
-
-                          <div>
-                            <label
-                              htmlFor="update-admin-confirm"
-                              className="block text-xs font-medium text-slate-700 mb-1"
+                              <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
+                              {isSyncingCloud ? 'Syncing to Supabase...' : 'Save All Data to Cloud'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleExportFullBackup}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700"
                             >
-                              Confirm New Password
-                            </label>
-                            <input
-                              id="update-admin-confirm"
-                              type="password"
-                              required
-                              value={nextAdminConfirm}
-                              onChange={(e) => setNextAdminConfirm(e.target.value)}
-                              placeholder="Re-enter new password"
-                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D599F] focus:outline-none"
-                            />
+                              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                              Download Full Backup (.json)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => backupInputRef.current?.click()}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700"
+                            >
+                              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                              Restore from Backup (.json)
+                            </button>
                           </div>
-
-                          <button
-                            type="submit"
-                            disabled={isUpdatingCreds}
-                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#083463] hover:bg-[#0D4480] disabled:opacity-65 px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
-                          >
-                            <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                            {isUpdatingCreds ? 'Updating...' : 'Update Admin Credentials'}
-                          </button>
-                        </form>
-                      </section>
+                        </section>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1372,6 +1915,18 @@ export function AdminPanelApp() {
                   />
                 )}
 
+                {activeSection === 'payroll' && (
+                  <AdminPayrollView
+                    teachers={state.teachers}
+                    teacherSalaries={state.teacherSalaries}
+                    onAddSalary={addTeacherSalary}
+                    onUpdateSalary={updateTeacherSalary}
+                    onMarkSalaryPaid={markTeacherSalaryPaid}
+                    onDeleteSalary={deleteTeacherSalary}
+                    onNotify={notify}
+                  />
+                )}
+
                 {activeSection === 'exams' && (
                   <ExamsView
                     exams={state.exams}
@@ -1438,19 +1993,224 @@ export function AdminPanelApp() {
                 )}
 
                 {activeSection === 'settings' && (
-                  <SettingsView
-                    settings={state.settings}
-                    onUpdateSettings={updateSettings}
-                    onClearAllData={clearAllData}
-                    onLoadDemoData={loadDemoData}
-                    onNotify={notify}
-                  />
+                  <div className="space-y-5">
+                    <div className="max-w-3xl rounded-xl border border-slate-200/80 bg-white p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {state.settings.schoolLogoUrl ? (
+                          <img
+                            src={state.settings.schoolLogoUrl}
+                            alt={`${state.settings.schoolName} logo`}
+                            className="h-12 w-12 rounded-xl border border-slate-200 bg-white p-1 object-contain shrink-0"
+                          />
+                        ) : (
+                          <div className="h-12 w-12 rounded-xl bg-[#EAF3FF] text-[#083463] flex items-center justify-center shrink-0">
+                            <School className="w-6 h-6" aria-hidden="true" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <h2 className="text-sm font-semibold text-slate-900 truncate">
+                            School Profile &amp; Branding Logo
+                          </h2>
+                          <p className="text-xs text-slate-500 truncate">
+                            Update campus logo, official title, and registration badge across / and /admn.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowSchoolSetup(true)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#083463] hover:bg-[#0D4480] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                      >
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t.actions.editSchool}
+                      </button>
+                    </div>
+
+                    <SettingsView
+                      settings={state.settings}
+                      onUpdateSettings={updateSettings}
+                      onClearAllData={clearAllData}
+                      onLoadDemoData={loadDemoData}
+                      onNotify={notify}
+                    />
+
+                    {/* Full Backup, Cloud Sync & Reset Controls */}
+                    <section className="max-w-3xl rounded-xl border border-slate-200/80 bg-white p-5 space-y-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">
+                          Database Backup &amp; Cloud Sync Control
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          All Dashboard modules are saved automatically to shared storage and Supabase. Use these tools for full backups or manual sync.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleSyncAllToCloud()}
+                          disabled={isSyncingCloud}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#083463] hover:bg-[#0D4480] disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                        >
+                          <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
+                          {isSyncingCloud ? 'Syncing...' : 'Save All to Cloud'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportFullBackup}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          Export JSON Backup
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => backupInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
+                        >
+                          <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                          Restore JSON Backup
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            loadDemoData();
+                            notify('success', 'Loaded sample students, faculty, fees & timetable.');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#EAF3FF] hover:bg-[#D7E9FF] px-3.5 py-2 text-xs font-semibold text-[#083463] whitespace-nowrap shrink-0"
+                        >
+                          <Database className="w-3.5 h-3.5" aria-hidden="true" />
+                          Load Sample Data
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearAll(true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-red-50 hover:bg-red-100 px-3.5 py-2 text-xs font-semibold text-[#DC2626] whitespace-nowrap shrink-0"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          Clear All Data
+                        </button>
+                      </div>
+                    </section>
+                  </div>
                 )}
               </>
             )}
           </main>
         </div>
       </div>
+
+      {/* Edit Portal User Modal */}
+      {editingUser && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-portal-user-title"
+        >
+          <div className="w-full max-w-md rounded-xl bg-white border border-slate-200 shadow-xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 id="edit-portal-user-title" className="text-base font-semibold text-slate-900">
+                  Edit Portal User
+                </h3>
+                <p className="text-xs text-slate-500 font-mono">{editingUser.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingUser(null)}
+                aria-label="Close modal"
+                className="h-8 w-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveUserEdit} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={editUserName}
+                  onChange={(e) => setEditUserName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Role</label>
+                <select
+                  value={editUserRole}
+                  onChange={(e) => setEditUserRole(e.target.value as UserRole)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                >
+                  <option value="admin">Admin</option>
+                  <option value="teacher">Teacher</option>
+                  <option value="student">Student</option>
+                  <option value="parent">Parent</option>
+                </select>
+              </div>
+
+              {(editUserRole === 'student' || editUserRole === 'parent') && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Linked Student Profile
+                  </label>
+                  <select
+                    value={editLinkedStudentId}
+                    onChange={(e) => setEditLinkedStudentId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value="">-- Default (First enrolled student) --</option>
+                    {state.students.map((stu) => (
+                      <option key={stu.id} value={stu.id}>
+                        {stu.name} ({stu.rollNo} · {stu.grade})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {editUserRole === 'teacher' && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Linked Teacher Record
+                  </label>
+                  <select
+                    value={editLinkedTeacherId}
+                    onChange={(e) => setEditLinkedTeacherId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value="">-- None --</option>
+                    {state.teachers.map((tch) => (
+                      <option key={tch.id} value={tch.id}>
+                        {tch.name} ({tch.subject})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingUser(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingUserRow}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#083463] hover:bg-[#0D4480] disabled:opacity-60 rounded-lg"
+                >
+                  {isUpdatingUserRow ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {receiptTarget && (
         <FeeReceiptModal
@@ -1483,6 +2243,19 @@ export function AdminPanelApp() {
         confirmLabel="Remove User"
         onConfirm={() => void handleConfirmDeleteUser()}
         onCancel={() => setDeleteUserTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmClearAll}
+        title="Clear All School Data"
+        description="This will remove all students, faculty, attendance, fee challans, payroll, exams, and library records from both Dashboard and Admin Panel."
+        confirmLabel="Clear All Data"
+        onConfirm={() => {
+          clearAllData();
+          setConfirmClearAll(false);
+          notify('info', 'All school records cleared.');
+        }}
+        onCancel={() => setConfirmClearAll(false)}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

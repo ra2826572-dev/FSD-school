@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "next build && rm -rf dist && cp -r out dist",
+    "build": "node scripts/build.mjs",
     "start": "node scripts/start.mjs",
     "clean": "rm -rf .next out dist server.js",
     "lint": "tsc --noEmit"

@@ -48,7 +48,7 @@ Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
 const nextBin = path.resolve(process.cwd(), 'node_modules', '.bin', 'next');
 const child = spawn(nextBin, ['dev', '-p', port, '-H', hostname, ...passthroughArgs], {
   stdio: 'inherit',
-  env: process.env,
+  env: { ...process.env, NODE_ENV: 'development' },
 });
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

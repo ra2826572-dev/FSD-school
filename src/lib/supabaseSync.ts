@@ -643,6 +643,26 @@ export async function markAllAnnouncementsReadInSupabase(): Promise<void> {
 
 export async function syncTimetableSlotToSupabase(slot: TimetableSlot): Promise<void> {
   try {
+    const { data: existing } = await supabase
+      .from('timetable_slots')
+      .select('id')
+      .eq('day', slot.day)
+      .eq('period_time', slot.time)
+      .eq('grade', slot.gradeSection)
+      .eq('subject', slot.subject)
+      .maybeSingle();
+
+    if (existing?.id) {
+      await supabase
+        .from('timetable_slots')
+        .update({
+          teacher: slot.teacher,
+          room: slot.room,
+        })
+        .eq('id', existing.id);
+      return;
+    }
+
     const { error } = await supabase.from('timetable_slots').insert({
       day: slot.day,
       period_time: slot.time,
@@ -717,7 +737,9 @@ export async function clearSchoolDataInSupabase(): Promise<void> {
   }
 }
 
-export async function pushFullStateToSupabase(state: SchoolState): Promise<void> {
+export async function pushFullStateToSupabase(
+  state: SchoolState
+): Promise<{ ok: boolean; error: string | null }> {
   try {
     await syncSchoolSettingsToSupabase(state.settings);
 
@@ -743,7 +765,10 @@ export async function pushFullStateToSupabase(state: SchoolState): Promise<void>
         })),
         { onConflict: 'roll_number' }
       );
-      if (error) console.error('[Supabase] bulk students upsert error:', error.message);
+      if (error) {
+        console.error('[Supabase] bulk students upsert error:', error.message);
+        return { ok: false, error: error.message };
+      }
     }
     if (state.teachers.length > 0) {
       const { error } = await supabase.from('teachers').upsert(
@@ -762,7 +787,10 @@ export async function pushFullStateToSupabase(state: SchoolState): Promise<void>
         })),
         { onConflict: 'employee_id' }
       );
-      if (error) console.error('[Supabase] bulk teachers upsert error:', error.message);
+      if (error) {
+        console.error('[Supabase] bulk teachers upsert error:', error.message);
+        return { ok: false, error: error.message };
+      }
     }
     if (state.teacherAttendance.length > 0) {
       const { error } = await supabase.from('teacher_attendance').upsert(
@@ -777,7 +805,14 @@ export async function pushFullStateToSupabase(state: SchoolState): Promise<void>
         })),
         { onConflict: 'teacher_id,date' }
       );
-      if (error) console.error('[Supabase] bulk teacher_attendance upsert error:', error.message);
+      if (error) {
+        console.error('[Supabase] bulk teacher_attendance upsert error:', error.message);
+        return { ok: false, error: error.message };
+      }
+    }
+    for (const sess of state.attendanceSessions) {
+      const entries = state.attendanceRecords.filter((r) => r.sessionId === sess.id);
+      await syncAttendanceSessionToSupabase(sess, entries);
     }
     if (state.feeTransactions.length > 0) {
       const { error } = await supabase.from('fee_transactions').upsert(
@@ -797,13 +832,20 @@ export async function pushFullStateToSupabase(state: SchoolState): Promise<void>
         })),
         { onConflict: 'receipt_no' }
       );
-      if (error) console.error('[Supabase] bulk fees upsert error:', error.message);
+      if (error) {
+        console.error('[Supabase] bulk fees upsert error:', error.message);
+        return { ok: false, error: error.message };
+      }
     }
     for (const sal of state.teacherSalaries) {
       await syncTeacherSalaryToSupabase(sal);
     }
     for (const ex of state.exams) {
       await syncExamToSupabase(ex);
+    }
+    for (const mark of state.examMarks) {
+      const parentExam = state.exams.find((e) => e.id === mark.examId);
+      await syncExamMarkToSupabase(mark, parentExam);
     }
     for (const ann of state.announcements) {
       await syncAnnouncementToSupabase(ann);
@@ -814,8 +856,11 @@ export async function pushFullStateToSupabase(state: SchoolState): Promise<void>
     for (const slot of state.timetable) {
       await syncTimetableSlotToSupabase(slot);
     }
+    return { ok: true, error: null };
   } catch (err) {
-    console.error('[Supabase] pushFullState error:', err);
+    const message = err instanceof Error ? err.message : 'Unable to sync to Supabase.';
+    console.error('[Supabase] pushFullState error:', message);
+    return { ok: false, error: message };
   }
 }
 
@@ -1170,19 +1215,33 @@ export async function upsertPortalUserInSupabase(payload: {
   email: string;
   name: string;
   role: UserRole;
+  linkedStudentId?: string | null;
+  linkedTeacherId?: string | null;
 }): Promise<{ user: PortalUserRecord | null; error: string | null }> {
   try {
     const normalizedEmail = payload.email.trim().toLowerCase();
+    const upsertRow: {
+      email: string;
+      name: string;
+      role: UserRole;
+      linked_student_id?: string | null;
+      linked_teacher_id?: string | null;
+    } = {
+      email: normalizedEmail,
+      name: payload.name.trim() || 'School User',
+      role: payload.role,
+    };
+
+    if (payload.linkedStudentId !== undefined) {
+      upsertRow.linked_student_id = payload.linkedStudentId || null;
+    }
+    if (payload.linkedTeacherId !== undefined) {
+      upsertRow.linked_teacher_id = payload.linkedTeacherId || null;
+    }
+
     const { data, error } = await supabase
       .from('users')
-      .upsert(
-        {
-          email: normalizedEmail,
-          name: payload.name.trim() || 'School User',
-          role: payload.role,
-        },
-        { onConflict: 'email' }
-      )
+      .upsert(upsertRow, { onConflict: 'email' })
       .select('id, email, name, role, linked_student_id, linked_teacher_id, created_at')
       .single();
 
