@@ -62,6 +62,8 @@ import { ToastContainer, type ToastItem } from './Toast';
 
 const AUTH_STORAGE_KEY = 'fsd_active_session_v3';
 const LANG_STORAGE_KEY = 'fsd_lang_pref_v1';
+const PENDING_SETUP_STORAGE_KEY = 'fsd_pending_school_setup_v1';
+const SETUP_DONE_PREFIX = 'fsd_school_setup_done_';
 
 function loadSavedUser(): AuthUser | null {
   if (typeof window === 'undefined') return null;
@@ -128,6 +130,7 @@ function SchoolAppContent() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [lang, setLang] = useState<AppLanguage>('en');
   const [showSchoolSetup, setShowSchoolSetup] = useState(false);
+  const [isFreshSetup, setIsFreshSetup] = useState(false);
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [isLoadingView, setIsLoadingView] = useState(false);
@@ -160,6 +163,20 @@ function SchoolAppContent() {
       savedUser = loadSavedUser();
       setAuthUser(savedUser);
       setLang(loadSavedLang());
+      if (savedUser) {
+        try {
+          const pendingSetup = window.localStorage.getItem(PENDING_SETUP_STORAGE_KEY) === 'true';
+          const setupDone =
+            window.localStorage.getItem(`${SETUP_DONE_PREFIX}${savedUser.email.toLowerCase()}`) ===
+            '1';
+          if (pendingSetup) {
+            setShowSchoolSetup(true);
+            setIsFreshSetup(!setupDone);
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
       try {
         const hash = window.location.hash.replace('#', '') as NavSection;
         if (hash && ALL_NAV_ITEMS.some((item) => item.id === hash)) {
@@ -258,7 +275,7 @@ function SchoolAppContent() {
     if (!isHydrated || !isStoreReady) return;
     try {
       const url = new URL(window.location.href);
-      if (authUser && state.settings.isRegistered) {
+      if (authUser && state.settings.isRegistered && !showSchoolSetup) {
         url.searchParams.set('portal', authUser.role);
         url.hash = activeSection;
       } else if (authUser) {
@@ -272,7 +289,7 @@ function SchoolAppContent() {
     } catch {
       // Ignore history errors in restricted contexts
     }
-  }, [isHydrated, isStoreReady, authUser, state.settings.isRegistered, activeSection]);
+  }, [isHydrated, isStoreReady, authUser, state.settings.isRegistered, showSchoolSetup, activeSection]);
 
   const allowedNavItems = useMemo(
     () => ALL_NAV_ITEMS.filter((item) => item.roles.includes(userRole)),
@@ -315,19 +332,33 @@ function SchoolAppContent() {
       overwriteProfile: authMode === 'signup',
     });
 
-    setAuthUser(syncedUser);
-    setShowSchoolSetup(false);
-    setActiveSection('dashboard');
-    setSelectedStudentId(null);
+    const needsSetupPage =
+      syncedUser.role === 'admin' || !state.settings.isRegistered || authMode === 'signup';
+    let hasDoneForEmail = false;
     try {
+      hasDoneForEmail =
+        window.localStorage.getItem(`${SETUP_DONE_PREFIX}${syncedUser.email.toLowerCase()}`) === '1';
+      if (needsSetupPage) {
+        window.localStorage.setItem(PENDING_SETUP_STORAGE_KEY, 'true');
+      } else {
+        window.localStorage.removeItem(PENDING_SETUP_STORAGE_KEY);
+      }
       // Persist active session until user explicitly logs out
       window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(syncedUser));
     } catch {
       // Ignore storage errors
     }
 
+    setAuthUser(syncedUser);
+    setShowSchoolSetup(needsSetupPage);
+    setIsFreshSetup(authMode === 'signup' || !hasDoneForEmail || !state.settings.isRegistered);
+    setActiveSection('dashboard');
+    setSelectedStudentId(null);
+
     if (error) {
       notify('error', `Signed in locally, but Supabase save failed: ${error}`);
+    } else if (needsSetupPage) {
+      notify('info', 'Add your school name, logo, and phone number to open the dashboard.');
     } else {
       notify('success', `Signed in as ${syncedUser.name} (${t.roles[syncedUser.role]}).`);
     }
@@ -335,11 +366,14 @@ function SchoolAppContent() {
 
   const handleSignOut = () => {
     setAuthUser(null);
+    setShowSchoolSetup(false);
+    setIsFreshSetup(false);
     setAdminMenuOpen(false);
     setNotificationsOpen(false);
     setHeaderSearch('');
     try {
       window.localStorage.removeItem(AUTH_STORAGE_KEY);
+      window.localStorage.removeItem(PENDING_SETUP_STORAGE_KEY);
     } catch {
       // Ignore storage errors
     }
@@ -457,6 +491,7 @@ function SchoolAppContent() {
   }
 
   if (!state.settings.isRegistered || showSchoolSetup) {
+    const editingExisting = state.settings.isRegistered && !isFreshSetup;
     return (
       <>
         <RegisterSchoolPage
@@ -465,20 +500,43 @@ function SchoolAppContent() {
           initialLogoUrl={state.settings.schoolLogoUrl}
           initialPhone={state.settings.contactPhone}
           initialAddress={state.settings.address}
-          isEditingExisting={state.settings.isRegistered}
+          isEditingExisting={editingExisting}
           onSaveAndContinue={(payload) => {
             updateSettings({
               schoolName: payload.schoolName,
               schoolLogoUrl: payload.schoolLogoUrl,
               contactPhone: payload.contactPhone,
               address: payload.address,
+              contactEmail: authUser.email,
               isRegistered: true,
             });
+            try {
+              window.localStorage.removeItem(PENDING_SETUP_STORAGE_KEY);
+              window.localStorage.setItem(
+                `${SETUP_DONE_PREFIX}${authUser.email.toLowerCase()}`,
+                '1'
+              );
+            } catch {
+              // Ignore storage errors
+            }
             setShowSchoolSetup(false);
+            setIsFreshSetup(false);
             setActiveSection('dashboard');
-            notify('success', 'School profile saved successfully.');
+            notify('success', 'School profile saved! Opening dashboard.');
           }}
-          onCancelEdit={() => setShowSchoolSetup(false)}
+          onCancelEdit={
+            editingExisting
+              ? () => {
+                  try {
+                    window.localStorage.removeItem(PENDING_SETUP_STORAGE_KEY);
+                  } catch {
+                    // Ignore storage errors
+                  }
+                  setShowSchoolSetup(false);
+                  setIsFreshSetup(false);
+                }
+              : undefined
+          }
           onSignOut={handleSignOut}
         />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
@@ -653,8 +711,8 @@ function SchoolAppContent() {
                 <h1 className="font-display text-lg sm:text-xl font-bold text-slate-900 truncate">
                   {pageTitle}
                 </h1>
-                <p className="hidden sm:block text-[11px] text-slate-500 truncate max-w-[240px]">
-                  {state.settings.schoolName} · {state.settings.address}
+                <p className="hidden sm:block text-[11px] text-slate-500 truncate max-w-[300px] tabular-nums">
+                  {state.settings.schoolName} · {state.settings.contactPhone}
                 </p>
               </div>
 
@@ -896,6 +954,7 @@ function SchoolAppContent() {
                         <button
                           type="button"
                           onClick={() => {
+                            setIsFreshSetup(false);
                             setShowSchoolSetup(true);
                             setAdminMenuOpen(false);
                           }}
@@ -941,6 +1000,8 @@ function SchoolAppContent() {
                     lang={lang}
                     userName={authUser.name}
                     schoolName={state.settings.schoolName}
+                    schoolLogoUrl={state.settings.schoolLogoUrl}
+                    schoolPhone={state.settings.contactPhone}
                     userRole={userRole}
                     linkedStudent={linkedStudent}
                     totalStudents={metrics.totalStudents}

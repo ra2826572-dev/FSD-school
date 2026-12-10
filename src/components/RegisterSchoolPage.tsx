@@ -18,7 +18,7 @@ import {
   UserCircle2,
   Users,
 } from 'lucide-react';
-import { isCoordinateString, validatePakistaniPhone } from '../data/initialSchoolData';
+import { isCoordinateString, validateSchoolPhone } from '../data/initialSchoolData';
 import type { AuthUser } from './SignInPage';
 
 interface RegisterSchoolPageProps {
@@ -38,14 +38,6 @@ interface RegisterSchoolPageProps {
   onSignOut: () => void;
 }
 
-function splitPakistaniPhone(rawPhone?: string): string {
-  if (!rawPhone) return '';
-  const digits = rawPhone.replace(/\D/g, '');
-  if (digits.startsWith('92')) return digits.slice(2, 12);
-  if (digits.startsWith('0')) return digits.slice(1, 11);
-  return digits.slice(0, 10);
-}
-
 export function RegisterSchoolPage({
   authUser,
   initialSchoolName = '',
@@ -59,9 +51,7 @@ export function RegisterSchoolPage({
 }: RegisterSchoolPageProps) {
   const [schoolName, setSchoolName] = useState(isEditingExisting ? initialSchoolName : '');
   const [logoDataUrl, setLogoDataUrl] = useState(isEditingExisting ? initialLogoUrl : '');
-  const [phoneNumber, setPhoneNumber] = useState(
-    isEditingExisting ? splitPakistaniPhone(initialPhone) : ''
-  );
+  const [phoneNumber, setPhoneNumber] = useState(isEditingExisting ? initialPhone : '');
   const [address, setAddress] = useState(isEditingExisting ? initialAddress : '');
   const [isDragging, setIsDragging] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -73,9 +63,15 @@ export function RegisterSchoolPage({
     if (!file) return;
     setErrorMsg('');
 
-    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg'];
+    const allowedTypes = [
+      'image/png',
+      'image/jpeg',
+      'image/jpg',
+      'image/webp',
+      'image/svg+xml',
+    ];
     if (!allowedTypes.includes(file.type)) {
-      setErrorMsg('Please upload a PNG, JPG, or JPEG image.');
+      setErrorMsg('Please upload a PNG, JPG, JPEG, WebP, or SVG logo image.');
       return;
     }
 
@@ -88,6 +84,12 @@ export function RegisterSchoolPage({
     reader.onload = () => {
       if (typeof reader.result !== 'string') return;
       const rawDataUrl = reader.result;
+
+      if (file.type === 'image/svg+xml') {
+        setLogoDataUrl(rawDataUrl);
+        return;
+      }
+
       const img = new Image();
       img.onload = () => {
         try {
@@ -131,18 +133,14 @@ export function RegisterSchoolPage({
       return;
     }
 
-    const phoneCheck = validatePakistaniPhone(phoneNumber);
+    const phoneCheck = validateSchoolPhone(phoneNumber);
     if (!phoneCheck.valid) {
-      setErrorMsg(phoneCheck.message || 'Enter 10 digits after +92.');
+      setErrorMsg(phoneCheck.message || 'Please enter a valid school phone number.');
       return;
     }
 
-    if (!address.trim()) {
-      setErrorMsg('Please enter your school campus address.');
-      return;
-    }
-
-    if (isCoordinateString(address)) {
+    const trimmedAddress = address.trim();
+    if (trimmedAddress && isCoordinateString(trimmedAddress)) {
       setErrorMsg('Please enter a readable street/city address (e.g. Faisalabad, Punjab), not coordinates.');
       return;
     }
@@ -151,24 +149,31 @@ export function RegisterSchoolPage({
       schoolName: schoolName.trim(),
       schoolLogoUrl: logoDataUrl,
       contactPhone: phoneCheck.formatted,
-      address: address.trim(),
+      address: trimmedAddress || initialAddress.trim() || 'Main Campus',
     });
   };
 
-  const previewTitle = schoolName.trim() || 'Fsd Public School';
+  const previewTitle = schoolName.trim() || 'Your School Name';
+  const previewPhone = phoneNumber.trim();
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#EAF1FC] via-[#F2F6FC] to-[#DCE8FA] flex flex-col">
       <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-2 flex items-center justify-between gap-4">
-        <div>
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-medium text-slate-600">
+            Signed in as <span className="font-semibold text-[#083463]">{authUser.email}</span>
+          </span>
           {isEditingExisting && onCancelEdit && (
-            <button
-              type="button"
-              onClick={onCancelEdit}
-              className="text-xs font-semibold text-[#083463] hover:underline"
-            >
-              Back to Dashboard
-            </button>
+            <>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={onCancelEdit}
+                className="text-xs font-semibold text-[#1D599F] hover:text-[#083463] hover:underline whitespace-nowrap"
+              >
+                Skip to Dashboard
+              </button>
+            </>
           )}
         </div>
 
@@ -204,7 +209,7 @@ export function RegisterSchoolPage({
 
       <main className="flex-1 flex items-center justify-center px-3 sm:px-6 py-4">
         <div className="w-full max-w-6xl rounded-3xl bg-white border border-slate-200/80 shadow-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-          {/* Left Blue Brand & Campus Showcase */}
+          {/* Left Blue Brand & Live School Preview */}
           <section
             aria-label="School onboarding preview"
             className="lg:col-span-5 relative overflow-hidden bg-[#002D7A] text-white flex flex-col justify-between p-6 sm:p-8 min-h-[400px]"
@@ -216,13 +221,13 @@ export function RegisterSchoolPage({
               className="absolute inset-0 w-full h-full object-cover object-center"
             />
             <div
-              className="absolute inset-0 bg-gradient-to-b from-[#00246B]/96 via-[#00358C]/55 to-[#002163]/96"
+              className="absolute inset-0 bg-gradient-to-b from-[#00246B]/96 via-[#00358C]/60 to-[#002163]/96"
               aria-hidden="true"
             />
 
             <div className="relative z-10 flex flex-col items-center text-center pt-2">
               {logoDataUrl ? (
-                <div className="w-20 h-20 rounded-2xl bg-white p-1.5 shadow-md flex items-center justify-center overflow-hidden">
+                <div className="w-24 h-24 rounded-2xl bg-white p-1.5 shadow-md flex items-center justify-center overflow-hidden">
                   <img
                     src={logoDataUrl}
                     alt="Uploaded school logo preview"
@@ -230,17 +235,23 @@ export function RegisterSchoolPage({
                   />
                 </div>
               ) : (
-                <div className="w-20 h-20 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center">
-                  <School className="w-10 h-10" aria-hidden="true" />
+                <div className="w-24 h-24 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center">
+                  <School className="w-11 h-11" aria-hidden="true" />
                 </div>
               )}
 
-              <h2 className="mt-3 font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              <h2 className="mt-4 font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 {previewTitle}
               </h2>
               <p className="mt-1 text-sm sm:text-base font-medium text-blue-100">
                 School Management System
               </p>
+              {previewPhone && (
+                <p className="mt-2 inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-blue-50 tabular-nums">
+                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{previewPhone}</span>
+                </p>
+              )}
               <div className="mt-3 h-px w-48 bg-white/40" aria-hidden="true" />
               <p className="mt-2.5 italic text-xs sm:text-sm text-blue-100 tracking-wide">
                 Manage <span className="mx-1.5">·</span> Monitor <span className="mx-1.5">·</span>{' '}
@@ -295,10 +306,10 @@ export function RegisterSchoolPage({
               </div>
               <div>
                 <h1 className="font-display text-2xl sm:text-[26px] font-bold text-[#083463]">
-                  Register Your School
+                  Add Your School Details
                 </h1>
                 <p className="mt-0.5 text-sm text-slate-600">
-                  Please provide your school details to get started
+                  Enter your school name, logo, and phone number to open the dashboard
                 </p>
               </div>
             </div>
@@ -329,7 +340,7 @@ export function RegisterSchoolPage({
                   required
                   value={schoolName}
                   onChange={(e) => setSchoolName(e.target.value)}
-                  placeholder="e.g. Fsd Public School"
+                  placeholder="e.g. Greenfield High School"
                   className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D599F] focus:outline-none focus:ring-2 focus:ring-[#1D599F]/20"
                 />
               </div>
@@ -337,13 +348,13 @@ export function RegisterSchoolPage({
               <div>
                 <span className="flex items-center gap-2 text-sm font-semibold text-[#083463] mb-1.5">
                   <ImageIcon className="w-4 h-4 text-[#1D599F]" aria-hidden="true" />
-                  <span>School Logo (optional — uses clean school icon if blank)</span>
+                  <span>School Logo</span>
                 </span>
 
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/jpg"
+                  accept="image/png,image/jpeg,image/jpg,image/webp,image/svg+xml"
                   onChange={(e) => handleFileSelect(e.target.files?.[0])}
                   className="hidden"
                 />
@@ -358,7 +369,7 @@ export function RegisterSchoolPage({
                       />
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-slate-900">School Logo Uploaded</p>
-                        <p className="text-xs text-slate-500">Shown on sidebar, receipts &amp; report cards</p>
+                        <p className="text-xs text-slate-500">Shown on dashboard, receipts &amp; report cards</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -399,10 +410,10 @@ export function RegisterSchoolPage({
                       <CloudUpload className="w-5 h-5" aria-hidden="true" />
                     </div>
                     <span className="text-sm font-semibold text-[#083463]">
-                      Upload Custom School Logo
+                      Upload School Logo
                     </span>
                     <span className="mt-0.5 text-xs text-slate-500">
-                      PNG, JPG or JPEG (Max 2MB) — or continue with clean School icon
+                      PNG, JPG, WebP or SVG (Max 2MB)
                     </span>
                   </button>
                 )}
@@ -415,21 +426,22 @@ export function RegisterSchoolPage({
                 >
                   <Phone className="w-4 h-4 text-[#1D599F]" aria-hidden="true" />
                   <span>
-                    School Phone Number (10 digits after +92) <span className="text-[#DC2626]">*</span>
+                    School Phone Number <span className="text-[#DC2626]">*</span>
                   </span>
                 </label>
-                <div className="flex rounded-xl border border-slate-300 bg-white overflow-hidden focus-within:border-[#1D599F] focus-within:ring-2 focus-within:ring-[#1D599F]/20">
-                  <span className="bg-slate-50 border-r border-slate-300 px-3.5 py-2.5 text-sm font-semibold text-[#083463] tabular-nums">
-                    +92
-                  </span>
+                <div className="relative">
+                  <Phone
+                    className="w-4 h-4 text-[#1D599F] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
                   <input
                     id="reg-school-phone"
                     type="tel"
                     required
                     value={phoneNumber}
                     onChange={(e) => setPhoneNumber(e.target.value)}
-                    placeholder="3001234567"
-                    className="w-full px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 tabular-nums focus:outline-none"
+                    placeholder="e.g. 0300 1234567 or +92 300 1234567"
+                    className="w-full rounded-xl border border-slate-300 bg-white pl-10 pr-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 tabular-nums focus:border-[#1D599F] focus:outline-none focus:ring-2 focus:ring-[#1D599F]/20"
                   />
                 </div>
               </div>
@@ -440,18 +452,15 @@ export function RegisterSchoolPage({
                   className="flex items-center gap-2 text-sm font-semibold text-[#083463] mb-1.5"
                 >
                   <MapPin className="w-4 h-4 text-[#1D599F]" aria-hidden="true" />
-                  <span>
-                    Campus Address <span className="text-[#DC2626]">*</span>
-                  </span>
+                  <span>Campus Address (optional)</span>
                 </label>
-                <textarea
+                <input
                   id="reg-school-address"
-                  rows={2}
-                  required
+                  type="text"
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
-                  placeholder="People's Colony No. 1, Faisalabad, Punjab"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D599F] focus:outline-none focus:ring-2 focus:ring-[#1D599F]/20 resize-none"
+                  placeholder="e.g. People's Colony No. 1, Faisalabad"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D599F] focus:outline-none focus:ring-2 focus:ring-[#1D599F]/20"
                 />
               </div>
 
@@ -460,7 +469,7 @@ export function RegisterSchoolPage({
                 className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-[#062E78] hover:bg-[#0A3D9E] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D599F]"
               >
                 <Save className="w-4 h-4" aria-hidden="true" />
-                <span>Save &amp; Continue</span>
+                <span>Save &amp; Open Dashboard</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </form>

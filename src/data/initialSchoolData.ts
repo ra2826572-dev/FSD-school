@@ -740,6 +740,37 @@ export function validatePakistaniPhone(raw: string): { valid: boolean; formatted
   };
 }
 
+export function validateSchoolPhone(raw: string): { valid: boolean; formatted: string; message?: string } {
+  const trimmed = raw.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length < 7 || digits.length > 15) {
+    return {
+      valid: false,
+      formatted: raw,
+      message: 'Please enter a valid phone number (e.g. 0300 1234567 or +92 300 1234567).',
+    };
+  }
+
+  let local10 = digits;
+  if (digits.startsWith('92') && digits.length === 12) {
+    local10 = digits.slice(2);
+  } else if (digits.startsWith('0') && digits.length === 11) {
+    local10 = digits.slice(1);
+  }
+
+  if (local10.length === 10 && local10.startsWith('3')) {
+    return {
+      valid: true,
+      formatted: `+92 ${local10.slice(0, 3)} ${local10.slice(3)}`,
+    };
+  }
+
+  return {
+    valid: true,
+    formatted: trimmed,
+  };
+}
+
 export function validateEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 }

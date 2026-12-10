@@ -98,7 +98,6 @@ export function SignInPage({
   const [errorMsg, setErrorMsg] = useState('');
   const [resetSent, setResetSent] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [fieldsEditable, setFieldsEditable] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -291,9 +290,9 @@ export function SignInPage({
             </h2>
             <p className="mt-1 text-xs sm:text-sm text-slate-600">
               {mode === 'signin'
-                ? 'Sign in to your account to continue'
+                ? 'Sign in with your email and password to set up your school'
                 : mode === 'signup'
-                ? 'Register a new school portal account'
+                ? 'Create an account, then add your school name, logo & phone'
                 : 'Enter your registered email to receive reset instructions'}
             </p>
           </div>
@@ -355,9 +354,6 @@ export function SignInPage({
                   name="portal_login_gmail"
                   type="email"
                   autoComplete="off"
-                  readOnly={!fieldsEditable}
-                  onFocus={() => setFieldsEditable(true)}
-                  onPointerDown={() => setFieldsEditable(true)}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Enter your Gmail or Email"
@@ -381,9 +377,6 @@ export function SignInPage({
                     name="portal_login_secret"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="new-password"
-                    readOnly={!fieldsEditable}
-                    onFocus={() => setFieldsEditable(true)}
-                    onPointerDown={() => setFieldsEditable(true)}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"

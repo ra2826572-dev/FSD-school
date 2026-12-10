@@ -482,6 +482,7 @@ export function useSchoolStore(userEmail?: string) {
   const stateRef = useRef(state);
   stateRef.current = state;
   const syncedUserRef = useRef<string | null>(null);
+  const localSettingsDirtyRef = useRef(false);
 
   useEffect(() => {
     if (store.key !== storageKey) {
@@ -563,7 +564,9 @@ export function useSchoolStore(userEmail?: string) {
           try {
             // Prefer Supabase rows where present, while preserving any unsynced local records
             const merged = mergeSchoolStates(snapshotState, prev);
-            const finalSettings: SchoolSettings = snapshot.settings
+            const finalSettings: SchoolSettings = localSettingsDirtyRef.current
+              ? prev.settings
+              : snapshot.settings
               ? {
                   ...prev.settings,
                   ...snapshot.settings,
@@ -1839,6 +1842,7 @@ export function useSchoolStore(userEmail?: string) {
 
   const updateSettings = useCallback(
     (nextSettings: Partial<SchoolSettings>) => {
+      localSettingsDirtyRef.current = true;
       const merged: SchoolSettings = {
         ...stateRef.current.settings,
         ...nextSettings,

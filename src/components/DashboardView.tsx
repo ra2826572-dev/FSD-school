@@ -51,6 +51,8 @@ interface DashboardViewProps {
   lang: AppLanguage;
   userName: string;
   schoolName: string;
+  schoolLogoUrl?: string;
+  schoolPhone?: string;
   userRole: UserRole;
   linkedStudent?: StudentRecord;
   totalStudents: number;
@@ -89,6 +91,8 @@ export function DashboardView({
   lang,
   userName,
   schoolName,
+  schoolLogoUrl,
+  schoolPhone,
   userRole,
   linkedStudent,
   totalStudents,
@@ -194,15 +198,33 @@ export function DashboardView({
 
         <div className="relative z-10 px-5 sm:px-7 py-5 sm:py-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-start sm:items-center gap-4">
-            <div className="h-12 w-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-              <GraduationCap className="w-6 h-6 text-white" aria-hidden="true" />
-            </div>
+            {schoolLogoUrl ? (
+              <div className="h-12 w-12 rounded-2xl bg-white p-1 border border-white/25 flex items-center justify-center shrink-0 overflow-hidden">
+                <img
+                  src={schoolLogoUrl}
+                  alt={`${schoolName} logo`}
+                  className="h-full w-full object-contain rounded-xl"
+                />
+              </div>
+            ) : (
+              <div className="h-12 w-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                <GraduationCap className="w-6 h-6 text-white" aria-hidden="true" />
+              </div>
+            )}
             <div>
               <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white">
                 Welcome Back, {userName}!
               </h2>
               <p className="mt-0.5 text-xs sm:text-sm text-blue-100/90">
-                Manage <span className="font-semibold text-white">{schoolName}</span> efficiently and stay updated.
+                Manage <span className="font-semibold text-white">{schoolName}</span>
+                {schoolPhone ? (
+                  <>
+                    {' '}
+                    <span aria-hidden="true">·</span>{' '}
+                    <span className="tabular-nums text-blue-50">{schoolPhone}</span>
+                  </>
+                ) : null}{' '}
+                efficiently and stay updated.
               </p>
             </div>
           </div>

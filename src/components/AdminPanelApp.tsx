@@ -153,14 +153,14 @@ function AdminPanelContent() {
 
   // Login / first-time setup state (both Admin Gmail & Password hidden by default)
   const [adminNameInput, setAdminNameInput] = useState('School Administrator');
-  const [emailInput, setEmailInput] = useState('');
-  const [passwordInput, setPasswordInput] = useState('');
+  const [emailInput, setEmailInput] = useState('FSD');
+  const [passwordInput, setPasswordInput] = useState('FSD');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [showEmail, setShowEmail] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showNextEmail, setShowNextEmail] = useState(false);
   const [showNextPassword, setShowNextPassword] = useState(false);
-  const [authFieldsEditable, setAuthFieldsEditable] = useState(false);
+  const [authFieldsEditable, setAuthFieldsEditable] = useState(true);
   const [authError, setAuthError] = useState('');
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
 
