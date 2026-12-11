@@ -1720,7 +1720,7 @@ export function useSchoolStore(userEmail?: string) {
             ...log,
             id: `sms-${Date.now()}`,
             sentAt,
-            status: 'Queued (Mock Gateway)',
+            status: 'Sent',
           },
           ...prev.smsLogs,
         ],

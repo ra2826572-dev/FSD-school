@@ -9,6 +9,7 @@ import {
   Check,
   Database,
   Download,
+  ExternalLink,
   Eye,
   Megaphone,
   MessageSquare,
@@ -28,6 +29,7 @@ import {
   isCoordinateString,
   validateEmail,
   validatePakistaniPhone,
+  validateSchoolPhone,
 } from '../data/initialSchoolData';
 import type {
   Announcement,
@@ -702,11 +704,36 @@ export function NotificationsView({
       ? `Assalam-o-Alaikum, ${students[0].name} (${students[0].grade}) was marked absent today. Please inform the ${schoolName} office if on leave.`
       : `Assalam-o-Alaikum, your child was marked absent today at ${schoolName}.`
   );
+  const [lastWhatsAppLaunch, setLastWhatsAppLaunch] = useState<{
+    url: string;
+    phone: string;
+    recipient: string;
+  } | null>(null);
 
   // Notice Board composer
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeAudience, setNoticeAudience] = useState('Teachers & Parents');
   const [noticeDetails, setNoticeDetails] = useState('');
+
+  const buildWhatsAppUrl = (phone: string, text: string): string => {
+    const digits = phone.replace(/\D/g, '');
+    const waPhone =
+      digits.startsWith('0') && digits.length === 11 ? `92${digits.slice(1)}` : digits;
+    return `https://wa.me/${waPhone}?text=${encodeURIComponent(text)}`;
+  };
+
+  const launchExternalLink = (url: string, newTab: boolean) => {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    if (newTab) {
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+    }
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
 
   const buildTemplateMessage = (
     tpl: SmsLogItem['templateType'],
@@ -742,27 +769,85 @@ export function NotificationsView({
     setMessageBody(buildTemplateMessage(tpl, stu));
   };
 
-  const handleDispatchAlert = (e: React.FormEvent) => {
-    e.preventDefault();
-    const check = validatePakistaniPhone(phoneInput);
+  const phoneCheck = validateSchoolPhone(phoneInput);
+  const liveWhatsAppUrl =
+    phoneCheck.valid && messageBody.trim()
+      ? buildWhatsAppUrl(phoneCheck.formatted, messageBody.trim())
+      : '#';
+
+  const handleWhatsAppAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const check = validateSchoolPhone(phoneInput);
     if (!check.valid) {
-      onNotify('error', check.message || 'Valid +92 phone number is required.');
+      e.preventDefault();
+      onNotify('error', check.message || 'Valid phone number is required.');
       return;
     }
-    if (!messageBody.trim()) {
+    const trimmedMessage = messageBody.trim();
+    if (!trimmedMessage) {
+      e.preventDefault();
       onNotify('error', 'Message text cannot be empty.');
       return;
     }
 
-    // Mock sender gateway — integration point: POST /api/notifications/send (WhatsApp Cloud API / local SMS gateway)
+    const recipientLabel = recipientName.trim() || 'Parent / Guardian';
+    const waUrl = buildWhatsAppUrl(check.formatted, trimmedMessage);
+
+    onSendSmsAlert({
+      channel: 'WhatsApp',
+      templateType,
+      recipient: recipientLabel,
+      phone: check.formatted,
+      message: trimmedMessage,
+    });
+
+    setLastWhatsAppLaunch({
+      url: waUrl,
+      phone: check.formatted,
+      recipient: recipientLabel,
+    });
+    onNotify('success', `Opening WhatsApp for ${check.formatted}.`);
+  };
+
+  const handleDispatchAlert = (e: React.FormEvent) => {
+    e.preventDefault();
+    const check = validateSchoolPhone(phoneInput);
+    if (!check.valid) {
+      onNotify('error', check.message || 'Valid phone number is required.');
+      return;
+    }
+    const trimmedMessage = messageBody.trim();
+    if (!trimmedMessage) {
+      onNotify('error', 'Message text cannot be empty.');
+      return;
+    }
+
+    const recipientLabel = recipientName.trim() || 'Parent / Guardian';
+
     onSendSmsAlert({
       channel,
       templateType,
-      recipient: recipientName.trim() || 'Parent / Guardian',
+      recipient: recipientLabel,
       phone: check.formatted,
-      message: messageBody.trim(),
+      message: trimmedMessage,
     });
-    onNotify('success', `${channel} ${templateType} queued for ${check.formatted}.`);
+
+    if (channel === 'WhatsApp') {
+      const waUrl = buildWhatsAppUrl(check.formatted, trimmedMessage);
+      setLastWhatsAppLaunch({
+        url: waUrl,
+        phone: check.formatted,
+        recipient: recipientLabel,
+      });
+      launchExternalLink(waUrl, true);
+      onNotify('success', `Opening WhatsApp for ${check.formatted}.`);
+    } else {
+      setLastWhatsAppLaunch(null);
+      const smsUrl = `sms:${check.formatted.replace(/\s+/g, '')}?body=${encodeURIComponent(
+        trimmedMessage
+      )}`;
+      launchExternalLink(smsUrl, false);
+      onNotify('success', `Opening SMS app for ${check.formatted}.`);
+    }
   };
 
   const handleCreateNotice = (e: React.FormEvent) => {
@@ -800,7 +885,7 @@ export function NotificationsView({
                   WhatsApp &amp; SMS Alerts
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Mock sender with template presets. Integration point: <code className="font-mono">POST /api/notifications/send</code>.
+                  Write a message or choose a template and click send to open WhatsApp or SMS directly.
                 </p>
               </div>
               <div className="flex rounded-lg border border-slate-200 overflow-hidden shrink-0">
@@ -896,14 +981,40 @@ export function NotificationsView({
                 />
               </div>
 
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#083463] hover:bg-[#0D4480] rounded-lg"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  Send {channel} Alert (Mock Gateway)
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                {lastWhatsAppLaunch && channel === 'WhatsApp' ? (
+                  <a
+                    href={lastWhatsAppLaunch.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#16A34A] hover:underline"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Open WhatsApp ({lastWhatsAppLaunch.phone})</span>
+                  </a>
+                ) : (
+                  <span />
+                )}
+                {channel === 'WhatsApp' ? (
+                  <a
+                    href={liveWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={handleWhatsAppAnchorClick}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#083463] hover:bg-[#0D4480] rounded-lg"
+                  >
+                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Send WhatsApp Alert</span>
+                  </a>
+                ) : (
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#083463] hover:bg-[#0D4480] rounded-lg"
+                  >
+                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Send SMS Alert</span>
+                  </button>
+                )}
               </div>
             </form>
           </div>
@@ -1029,7 +1140,22 @@ export function NotificationsView({
                       </td>
                       <td className="py-2.5 px-4 text-slate-600 max-w-md">{log.message}</td>
                       <td className="py-2.5 pl-4 text-right text-[#16A34A] font-semibold whitespace-nowrap">
-                        {log.status} · {log.sentAt}
+                        <div className="inline-flex items-center gap-2 justify-end">
+                          <span>
+                            {log.status} · {log.sentAt}
+                          </span>
+                          {log.channel === 'WhatsApp' && (
+                            <a
+                              href={buildWhatsAppUrl(log.phone, log.message)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[#1D599F] hover:underline"
+                              aria-label={`Open WhatsApp chat with ${log.recipient}`}
+                            >
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
