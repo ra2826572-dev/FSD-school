@@ -209,16 +209,35 @@ function normalizeParsedSchoolState(
 
 function mergeSchoolStates(primary: SchoolState, secondary: SchoolState): SchoolState {
   const today = getKarachiDateString();
+  const secondaryStudentsByKey = new Map<string, StudentRecord>();
+  for (const s of secondary.students) {
+    const k = safeKey(s.rollNo) || String(s.id ?? '');
+    if (k) secondaryStudentsByKey.set(k, s);
+  }
   const students = mergeByKey(
     primary.students,
     secondary.students,
     (s) => safeKey(s.rollNo) || String(s.id ?? '')
-  );
+  ).map((s) => {
+    const k = safeKey(s.rollNo) || String(s.id ?? '');
+    const sec = k ? secondaryStudentsByKey.get(k) : undefined;
+    return s.schoolName || !sec?.schoolName ? s : { ...s, schoolName: sec.schoolName };
+  });
+
+  const secondaryTeachersByKey = new Map<string, TeacherRecord>();
+  for (const t of secondary.teachers) {
+    const k = safeKey(t.employeeId) || String(t.id ?? '');
+    if (k) secondaryTeachersByKey.set(k, t);
+  }
   const teachers = mergeByKey(
     primary.teachers,
     secondary.teachers,
     (t) => safeKey(t.employeeId) || String(t.id ?? '')
-  );
+  ).map((t) => {
+    const k = safeKey(t.employeeId) || String(t.id ?? '');
+    const sec = k ? secondaryTeachersByKey.get(k) : undefined;
+    return t.schoolName || !sec?.schoolName ? t : { ...t, schoolName: sec.schoolName };
+  });
   const classes = mergeByKey(
     primary.classes,
     secondary.classes,
@@ -800,6 +819,7 @@ export function useSchoolStore(userEmail?: string) {
       const ts = Date.now();
       const newStudent: StudentRecord = {
         ...student,
+        schoolName: student.schoolName?.trim() || stateRef.current.settings.schoolName,
         id: `stu-${ts}`,
         documents: student.documents ?? [
           {
@@ -945,7 +965,11 @@ export function useSchoolStore(userEmail?: string) {
       const salaryMonth = salaryOpts?.month?.trim() || monthLabel;
       const netSalary = Math.max(0, teacher.monthlySalary + allowance - deduction);
 
-      const newTeacher: TeacherRecord = { ...teacher, id: newId };
+      const newTeacher: TeacherRecord = {
+        ...teacher,
+        schoolName: teacher.schoolName?.trim() || stateRef.current.settings.schoolName,
+        id: newId,
+      };
       const newAttendance: TeacherAttendanceRecord = {
         id: `tatt-${newId}-${today}`,
         teacherId: newId,

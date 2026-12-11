@@ -37,6 +37,7 @@ import { exportToExcelCSV } from './Printables';
 interface TeacherAttendanceViewProps {
   teachers: TeacherRecord[];
   teacherAttendance: TeacherAttendanceRecord[];
+  schoolName?: string;
   userRole: UserRole;
   onUpsertTeacherAttendance: (payload: {
     teacherId: string;
@@ -70,6 +71,7 @@ function getStatusBadgeClasses(status: TeacherAttendanceStatus | 'Unmarked'): st
 export function TeacherAttendanceView({
   teachers,
   teacherAttendance,
+  schoolName = 'Fsd Public School',
   userRole,
   onUpsertTeacherAttendance,
   onDeleteTeacherAttendance,
@@ -163,13 +165,14 @@ export function TeacherAttendanceView({
           q &&
           !row.teacher.name.toLowerCase().includes(q) &&
           !row.teacher.employeeId.toLowerCase().includes(q) &&
-          !row.designation.toLowerCase().includes(q)
+          !row.designation.toLowerCase().includes(q) &&
+          !(row.teacher.schoolName || schoolName).toLowerCase().includes(q)
         ) {
           return false;
         }
         return true;
       });
-  }, [teachers, recordByTeacherAndDate, selectedDate, teacherFilter, statusFilter, searchQuery]);
+  }, [teachers, recordByTeacherAndDate, selectedDate, teacherFilter, statusFilter, searchQuery, schoolName]);
 
   // Monthly Teacher Attendance Report calculations
   const reportMonthKey = `${reportYear}-${String(reportMonth).padStart(2, '0')}`;
@@ -313,10 +316,11 @@ export function TeacherAttendanceView({
     if (activeTab === 'daily') {
       exportToExcelCSV(
         `teacher-attendance-${selectedDate}.csv`,
-        ['Teacher ID', 'Teacher Name', 'Designation', 'Date', 'Status', 'Check-In', 'Check-Out', 'Remarks'],
+        ['Teacher ID', 'Teacher Name', 'School Name', 'Designation', 'Date', 'Status', 'Check-In', 'Check-Out', 'Remarks'],
         dailyRows.map((r) => [
           r.teacher.employeeId,
           r.teacher.name,
+          r.teacher.schoolName || schoolName,
           r.designation,
           selectedDate,
           r.status,
@@ -332,6 +336,7 @@ export function TeacherAttendanceView({
         [
           'Teacher ID',
           'Teacher Name',
+          'School Name',
           'Designation',
           'Month',
           'Working Days',
@@ -344,6 +349,7 @@ export function TeacherAttendanceView({
         monthlyReportRows.map((r) => [
           r.teacher.employeeId,
           r.teacher.name,
+          r.teacher.schoolName || schoolName,
           r.designation,
           `${MONTH_NAMES[reportMonth - 1]} ${reportYear}`,
           r.workingDays,
@@ -371,7 +377,7 @@ export function TeacherAttendanceView({
               Teacher Attendance Management
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Separate faculty register · Check-in/check-out tracking, Pakistan time (PKT), and monthly reports
+              {schoolName} · Separate faculty register · Check-in/check-out tracking, Pakistan time (PKT), and monthly reports
             </p>
           </div>
 
@@ -640,6 +646,7 @@ export function TeacherAttendanceView({
                     <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                       <th className="py-2.5 pr-4">Teacher ID</th>
                       <th className="py-2.5 px-4">Teacher Name</th>
+                      <th className="py-2.5 px-4">School Name</th>
                       <th className="py-2.5 px-4">Designation</th>
                       <th className="py-2.5 px-4">Status</th>
                       <th className="py-2.5 px-4">Check-In</th>
@@ -678,6 +685,9 @@ export function TeacherAttendanceView({
                               )}
                             </div>
                           </div>
+                        </td>
+                        <td className="py-3 px-4 text-xs font-medium text-[#083463] whitespace-nowrap">
+                          {teacher.schoolName || schoolName}
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
                           {designation}
@@ -922,6 +932,7 @@ export function TeacherAttendanceView({
                     <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                       <th className="py-2.5 pr-4">Teacher ID</th>
                       <th className="py-2.5 px-4">Teacher Name</th>
+                      <th className="py-2.5 px-4">School Name</th>
                       <th className="py-2.5 px-4">Designation</th>
                       <th className="py-2.5 px-4 text-right">Working Days</th>
                       <th className="py-2.5 px-4 text-right">Present</th>
@@ -965,6 +976,9 @@ export function TeacherAttendanceView({
                                 ))}
                               </div>
                             )}
+                          </td>
+                          <td className="py-3 px-4 text-xs font-medium text-[#083463] whitespace-nowrap">
+                            {row.teacher.schoolName || schoolName}
                           </td>
                           <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
                             {row.designation}

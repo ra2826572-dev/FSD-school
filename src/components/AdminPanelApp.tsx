@@ -1925,6 +1925,7 @@ function AdminPanelContent() {
                   <StudentsView
                     students={state.students}
                     totalStudents={metrics.totalStudents}
+                    schoolName={state.settings.schoolName}
                     userRole="admin"
                     onAddStudent={addStudent}
                     onDeleteStudent={deleteStudent}
@@ -1973,6 +1974,7 @@ function AdminPanelContent() {
                   <TeachersView
                     teachers={state.teachers}
                     totalTeachers={metrics.totalTeachers}
+                    schoolName={state.settings.schoolName}
                     userRole="admin"
                     onAddTeacher={addTeacher}
                     onDeleteTeacher={deleteTeacher}
@@ -1984,6 +1986,7 @@ function AdminPanelContent() {
                   <TeacherAttendanceView
                     teachers={state.teachers}
                     teacherAttendance={state.teacherAttendance}
+                    schoolName={state.settings.schoolName}
                     userRole="admin"
                     onUpsertTeacherAttendance={upsertTeacherAttendance}
                     onDeleteTeacherAttendance={deleteTeacherAttendance}
@@ -2001,6 +2004,7 @@ function AdminPanelContent() {
                     attendanceHistory30d={state.attendanceHistory30d}
                     attendanceRate={metrics.attendanceRate}
                     monthlyAttendanceBars={metrics.monthlyAttendanceBars}
+                    schoolName={state.settings.schoolName}
                     userRole="admin"
                     userName={adminSession.name}
                     linkedStudentId={state.students[0]?.id}

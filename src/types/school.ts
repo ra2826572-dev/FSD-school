@@ -37,6 +37,7 @@ export interface StudentRecord {
   attendancePct: number;
   feeStatus: 'Paid' | 'Pending' | 'Overdue' | 'Partial';
   status: StudentStatus;
+  schoolName?: string;
   photoUrl?: string;
   documents?: StudentDocument[];
 }
@@ -53,6 +54,7 @@ export interface TeacherRecord {
   phone: string;
   status: 'Active' | 'On Leave';
   monthlySalary: number;
+  schoolName?: string;
   photoUrl?: string;
 }
 

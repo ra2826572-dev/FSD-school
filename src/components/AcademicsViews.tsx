@@ -61,6 +61,7 @@ interface AttendanceViewProps {
     total: number;
     percentage: number;
   }>;
+  schoolName?: string;
   userRole: UserRole;
   userName: string;
   linkedStudentId?: string;
@@ -93,6 +94,7 @@ export function AttendanceView({
   attendanceHistory30d,
   attendanceRate,
   monthlyAttendanceBars,
+  schoolName = 'Fsd Public School',
   userRole,
   userName,
   linkedStudentId,
@@ -107,6 +109,16 @@ export function AttendanceView({
   const currentMY = getKarachiMonthYear();
   const canEdit = userRole === 'admin' || userRole === 'teacher';
   const isStudentOrParent = userRole === 'student' || userRole === 'parent';
+
+  const studentSchoolMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of students) {
+      const resolved = s.schoolName || schoolName;
+      if (s.id) map.set(s.id, resolved);
+      if (s.rollNo) map.set(s.rollNo, resolved);
+    }
+    return map;
+  }, [students, schoolName]);
 
   const [activeTab, setActiveTab] = useState<'daily' | 'monthly' | 'history'>(
     isStudentOrParent ? 'history' : 'daily'
@@ -412,10 +424,11 @@ export function AttendanceView({
   const handleExportMonthlyCsv = () => {
     exportToExcelCSV(
       `student-monthly-attendance-${monthlyKeyPrefix}.csv`,
-      ['Roll No', 'Student Name', 'Class', 'Month', 'Marked Days', 'Present', 'Absent', 'Leave', 'Attendance %'],
+      ['Roll No', 'Student Name', 'School Name', 'Class', 'Month', 'Marked Days', 'Present', 'Absent', 'Leave', 'Attendance %'],
       monthlyStudentRows.map((r) => [
         r.student.rollNo,
         r.student.name,
+        r.student.schoolName || schoolName,
         `${r.student.grade} - ${r.student.section}`,
         `${MONTH_NAMES[monthlyMonth - 1]} ${monthlyYear}`,
         r.totalDays,
@@ -431,11 +444,12 @@ export function AttendanceView({
   const handleExportHistoryCsv = () => {
     exportToExcelCSV(
       `student-attendance-history-${todayIso}.csv`,
-      ['Date', 'Roll No', 'Student Name', 'Class', 'Status', 'Updated At'],
+      ['Date', 'Roll No', 'Student Name', 'School Name', 'Class', 'Status', 'Updated At'],
       historyRows.map((r) => [
         r.attendanceDate,
         r.rollNumber,
         r.studentName,
+        studentSchoolMap.get(r.studentId) || studentSchoolMap.get(r.rollNumber) || schoolName,
         r.className,
         r.status,
         r.updatedAt,
@@ -503,7 +517,7 @@ export function AttendanceView({
               Student Attendance Management
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Pakistan Timezone (Asia/Karachi) · Per-student marking, monthly reports &amp; searchable history
+              {schoolName} · Pakistan Timezone (Asia/Karachi) · Per-student marking, monthly reports &amp; searchable history
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -817,6 +831,7 @@ export function AttendanceView({
                         <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 bg-slate-50/50">
                           <th className="py-2.5 px-4">Roll No</th>
                           <th className="py-2.5 px-4">Student Name</th>
+                          <th className="py-2.5 px-4">School Name</th>
                           <th className="py-2.5 px-4">Section</th>
                           <th className="py-2.5 px-4">Status</th>
                           {canEdit && <th className="py-2.5 px-4 text-right">Mark</th>}
@@ -832,6 +847,9 @@ export function AttendanceView({
                               </td>
                               <td className="py-2.5 px-4 font-medium text-slate-900 whitespace-nowrap">
                                 {stu.name}
+                              </td>
+                              <td className="py-2.5 px-4 text-xs font-medium text-[#083463] whitespace-nowrap">
+                                {stu.schoolName || schoolName}
                               </td>
                               <td className="py-2.5 px-4 text-xs text-slate-500 whitespace-nowrap">
                                 Section {stu.section}
@@ -1113,6 +1131,7 @@ export function AttendanceView({
                     <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                       <th className="py-2.5 pr-4">Roll No</th>
                       <th className="py-2.5 px-4">Student Name</th>
+                      <th className="py-2.5 px-4">School Name</th>
                       <th className="py-2.5 px-4">Class</th>
                       <th className="py-2.5 px-4 text-right">Marked Days</th>
                       <th className="py-2.5 px-4 text-right">Present</th>
@@ -1129,6 +1148,9 @@ export function AttendanceView({
                         </td>
                         <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
                           {row.student.name}
+                        </td>
+                        <td className="py-3 px-4 text-xs font-medium text-[#083463] whitespace-nowrap">
+                          {row.student.schoolName || schoolName}
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
                           {row.student.grade} · {row.student.section}
@@ -1312,6 +1334,7 @@ export function AttendanceView({
                       <th className="py-2.5 pr-4">Date</th>
                       <th className="py-2.5 px-4">Roll No</th>
                       <th className="py-2.5 px-4">Student Name</th>
+                      <th className="py-2.5 px-4">School Name</th>
                       <th className="py-2.5 px-4">Class</th>
                       <th className="py-2.5 px-4">Status</th>
                       <th className="py-2.5 px-4">Updated</th>
@@ -1329,6 +1352,11 @@ export function AttendanceView({
                         </td>
                         <td className="py-2.5 px-4 font-medium text-slate-900 whitespace-nowrap">
                           {rec.studentName}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs font-medium text-[#083463] whitespace-nowrap">
+                          {studentSchoolMap.get(rec.studentId) ||
+                            studentSchoolMap.get(rec.rollNumber) ||
+                            schoolName}
                         </td>
                         <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap">
                           {rec.className}

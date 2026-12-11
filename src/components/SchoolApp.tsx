@@ -1034,6 +1034,7 @@ function SchoolAppContent() {
                   <StudentsView
                     students={state.students}
                     totalStudents={metrics.totalStudents}
+                    schoolName={state.settings.schoolName}
                     userRole={userRole}
                     onAddStudent={addStudent}
                     onDeleteStudent={deleteStudent}
@@ -1086,6 +1087,7 @@ function SchoolAppContent() {
                   <TeachersView
                     teachers={state.teachers}
                     totalTeachers={metrics.totalTeachers}
+                    schoolName={state.settings.schoolName}
                     userRole={userRole}
                     onAddTeacher={addTeacher}
                     onDeleteTeacher={deleteTeacher}
@@ -1097,6 +1099,7 @@ function SchoolAppContent() {
                   <TeacherAttendanceView
                     teachers={state.teachers}
                     teacherAttendance={state.teacherAttendance}
+                    schoolName={state.settings.schoolName}
                     userRole={userRole}
                     onUpsertTeacherAttendance={upsertTeacherAttendance}
                     onDeleteTeacherAttendance={deleteTeacherAttendance}
@@ -1114,6 +1117,7 @@ function SchoolAppContent() {
                     attendanceHistory30d={state.attendanceHistory30d}
                     attendanceRate={metrics.attendanceRate}
                     monthlyAttendanceBars={metrics.monthlyAttendanceBars}
+                    schoolName={state.settings.schoolName}
                     userRole={userRole}
                     userName={authUser.name}
                     linkedStudentId={linkedStudent?.id}
