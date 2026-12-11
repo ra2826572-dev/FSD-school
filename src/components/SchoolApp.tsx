@@ -54,6 +54,7 @@ import {
 import { StudentsView, TeachersView } from './PeopleViews';
 import { FeeReceiptModal, ReportCardModal } from './Printables';
 import { PortalErrorBoundary } from './PortalErrorBoundary';
+import { PWAInstallButton } from './PWAInstallButton';
 import { RegisterSchoolPage } from './RegisterSchoolPage';
 import { type AuthUser, SignInPage } from './SignInPage';
 import { StudentProfileView } from './StudentProfileView';
@@ -813,6 +814,8 @@ function SchoolAppContent() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+              <PWAInstallButton variant="header" />
+
               {/* Refresh Dashboard Button */}
               <button
                 type="button"

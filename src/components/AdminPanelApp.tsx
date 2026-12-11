@@ -81,6 +81,7 @@ import {
 import { StudentsView, TeachersView } from './PeopleViews';
 import { FeeReceiptModal, ReportCardModal } from './Printables';
 import { PortalErrorBoundary } from './PortalErrorBoundary';
+import { PWAInstallButton } from './PWAInstallButton';
 import { RegisterSchoolPage } from './RegisterSchoolPage';
 import { StudentProfileView } from './StudentProfileView';
 import { TeacherAttendanceView } from './TeacherAttendanceView';
@@ -752,6 +753,7 @@ function AdminPanelContent() {
                     <p className="text-xs text-blue-100/85">Restricted Route · /admn</p>
                   </div>
                 </div>
+                <PWAInstallButton variant="ghost" />
               </div>
 
               <div className="relative z-10 mt-10 lg:mt-auto space-y-4">
@@ -1308,6 +1310,8 @@ function AdminPanelContent() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <PWAInstallButton variant="header" />
+
               <button
                 type="button"
                 onClick={handleToggleLanguage}

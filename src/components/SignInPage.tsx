@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { validateEmail } from '../data/initialSchoolData';
 import type { UserRole } from '../types/school';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export interface AuthUser {
   name: string;
@@ -200,18 +201,21 @@ export function SignInPage({
           />
 
           {/* Top Logo & School Name Lockup */}
-          <div className="relative z-10 flex items-center gap-4 sm:gap-5">
-            {renderLogo('light')}
-            <div className="h-14 w-px bg-white/40 shrink-0" aria-hidden="true" />
-            <div>
-              <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight leading-tight text-white">
-                {schoolName}
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4 sm:gap-5">
+              {renderLogo('light')}
+              <div className="h-14 w-px bg-white/40 shrink-0" aria-hidden="true" />
+              <div>
+                <div className="font-display text-3xl sm:text-4xl font-bold tracking-tight leading-tight text-white">
+                  {schoolName}
+                </div>
+                <div className="mt-1.5 h-px w-full bg-white/50" aria-hidden="true" />
+                <p className="mt-1 text-xs sm:text-sm font-medium text-blue-100 tracking-wide">
+                  Faisalabad, Punjab <span className="mx-1.5">·</span> Learn <span className="mx-1.5">·</span> Excel
+                </p>
               </div>
-              <div className="mt-1.5 h-px w-full bg-white/50" aria-hidden="true" />
-              <p className="mt-1 text-xs sm:text-sm font-medium text-blue-100 tracking-wide">
-                Faisalabad, Punjab <span className="mx-1.5">·</span> Learn <span className="mx-1.5">·</span> Excel
-              </p>
             </div>
+            <PWAInstallButton variant="ghost" />
           </div>
 
           <div className="relative z-10 mt-10 lg:mt-auto space-y-6">
