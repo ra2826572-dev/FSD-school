@@ -11,6 +11,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Mail,
   Megaphone,
   MessageSquare,
   Phone,
@@ -713,7 +714,22 @@ export function NotificationsView({
   // Notice Board composer
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeAudience, setNoticeAudience] = useState('Teachers & Parents');
+  const [noticePhone, setNoticePhone] = useState('');
+  const [noticeEmail, setNoticeEmail] = useState('');
+  const [noticeDeliveryMode, setNoticeDeliveryMode] = useState<'WhatsApp' | 'Email' | 'Both'>(
+    'WhatsApp'
+  );
   const [noticeDetails, setNoticeDetails] = useState('');
+  const [lastNoticeDispatch, setLastNoticeDispatch] = useState<{
+    title: string;
+    phone?: string;
+    email?: string;
+    waUrl?: string;
+    mailtoUrl?: string;
+  } | null>(null);
+  const [noticeContacts, setNoticeContacts] = useState<
+    Record<string, { phone?: string; email?: string; waUrl?: string; mailtoUrl?: string }>
+  >({});
 
   const buildWhatsAppUrl = (phone: string, text: string): string => {
     const digits = phone.replace(/\D/g, '');
@@ -721,6 +737,11 @@ export function NotificationsView({
       digits.startsWith('0') && digits.length === 11 ? `92${digits.slice(1)}` : digits;
     return `https://wa.me/${waPhone}?text=${encodeURIComponent(text)}`;
   };
+
+  const buildMailtoUrl = (email: string, subject: string, body: string): string =>
+    `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(
+      subject
+    )}&body=${encodeURIComponent(body)}`;
 
   const launchExternalLink = (url: string, newTab: boolean) => {
     const anchor = document.createElement('a');
@@ -852,24 +873,114 @@ export function NotificationsView({
 
   const handleCreateNotice = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!noticeTitle.trim()) {
+    const trimmedTitle = noticeTitle.trim();
+    if (!trimmedTitle) {
       onNotify('error', 'Please enter an announcement title.');
       return;
     }
+
+    const rawPhone = noticePhone.trim();
+    const rawEmail = noticeEmail.trim();
+
+    let formattedPhone: string | undefined;
+    if (rawPhone) {
+      const phoneValidation = validateSchoolPhone(rawPhone);
+      if (!phoneValidation.valid) {
+        onNotify('error', phoneValidation.message || 'Please enter a valid phone number.');
+        return;
+      }
+      formattedPhone = phoneValidation.formatted;
+    }
+
+    let validEmail: string | undefined;
+    if (rawEmail) {
+      if (!validateEmail(rawEmail)) {
+        onNotify('error', 'Please enter a valid email address.');
+        return;
+      }
+      validEmail = rawEmail;
+    }
+
     const formattedDate = new Intl.DateTimeFormat('en-GB', {
       day: '2-digit',
       month: 'short',
       year: 'numeric',
     }).format(new Date());
+
+    const resolvedDetails =
+      noticeDetails.trim() || 'Official notice from school administration.';
+
     onAddAnnouncement({
-      title: noticeTitle.trim(),
+      title: trimmedTitle,
       date: formattedDate,
       audience: noticeAudience,
-      details: noticeDetails.trim() || 'Official notice from school administration.',
+      details: resolvedDetails,
     });
+
+    const noticeBody = `${schoolName} — ${trimmedTitle}\nAudience: ${noticeAudience}\n\n${resolvedDetails}`;
+    const waUrl = formattedPhone ? buildWhatsAppUrl(formattedPhone, noticeBody) : undefined;
+    const mailtoUrl = validEmail
+      ? buildMailtoUrl(validEmail, `${schoolName}: ${trimmedTitle}`, noticeBody)
+      : undefined;
+
+    if (formattedPhone) {
+      onSendSmsAlert({
+        channel: 'WhatsApp',
+        templateType: 'Custom',
+        recipient: validEmail ? `${noticeAudience} (${validEmail})` : noticeAudience,
+        phone: formattedPhone,
+        message: `${trimmedTitle}: ${resolvedDetails}`,
+      });
+    }
+
+    if (waUrl || mailtoUrl) {
+      setLastNoticeDispatch({
+        title: trimmedTitle,
+        phone: formattedPhone,
+        email: validEmail,
+        waUrl,
+        mailtoUrl,
+      });
+      setNoticeContacts((prev) => ({
+        ...prev,
+        [`${trimmedTitle}::${formattedDate}`]: {
+          phone: formattedPhone,
+          email: validEmail,
+          waUrl,
+          mailtoUrl,
+        },
+      }));
+
+      const shouldOpenWhatsApp =
+        Boolean(waUrl) &&
+        (!mailtoUrl || noticeDeliveryMode === 'WhatsApp' || noticeDeliveryMode === 'Both');
+      const shouldOpenEmail =
+        Boolean(mailtoUrl) &&
+        (!waUrl || noticeDeliveryMode === 'Email' || noticeDeliveryMode === 'Both');
+
+      if (shouldOpenWhatsApp && waUrl) {
+        launchExternalLink(waUrl, true);
+      }
+      if (shouldOpenEmail && mailtoUrl) {
+        launchExternalLink(mailtoUrl, true);
+      }
+
+      if (shouldOpenWhatsApp && shouldOpenEmail) {
+        onNotify('success', 'Notice posted and prepared for WhatsApp & Email.');
+      } else if (shouldOpenWhatsApp) {
+        onNotify('success', `Notice posted & opening WhatsApp for ${formattedPhone}.`);
+      } else if (shouldOpenEmail) {
+        onNotify('success', `Notice posted & opening Email for ${validEmail}.`);
+      }
+    } else {
+      setLastNoticeDispatch(null);
+      onNotify('success', 'Notice published to Notice Board.');
+    }
+
     setNoticeTitle('');
     setNoticeDetails('');
-    onNotify('success', 'Notice published to Notice Board.');
+    setNoticePhone('');
+    setNoticeEmail('');
   };
 
   return (
@@ -1056,6 +1167,34 @@ export function NotificationsView({
                   <option value="Entire School">Entire School</option>
                 </select>
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="relative">
+                  <Phone
+                    className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="tel"
+                    value={noticePhone}
+                    onChange={(e) => setNoticePhone(e.target.value)}
+                    placeholder="Phone for WhatsApp (e.g. +92 300 1234567)"
+                    className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-2 text-sm tabular-nums"
+                  />
+                </div>
+                <div className="relative">
+                  <Mail
+                    className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="email"
+                    value={noticeEmail}
+                    onChange={(e) => setNoticeEmail(e.target.value)}
+                    placeholder="Email address (optional)"
+                    className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
               <textarea
                 rows={2}
                 value={noticeDetails}
@@ -1063,15 +1202,75 @@ export function NotificationsView({
                 placeholder="Write circular or announcement details..."
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               />
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                {noticePhone.trim() && noticeEmail.trim() ? (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-medium text-slate-600 mr-1">Send via:</span>
+                    {(['WhatsApp', 'Email', 'Both'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setNoticeDeliveryMode(mode)}
+                        className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                          noticeDeliveryMode === mode
+                            ? 'bg-[#083463] text-white'
+                            : 'bg-white border border-slate-300 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Add a phone number or email to send this notice via WhatsApp or Email.
+                  </p>
+                )}
                 <button
                   type="submit"
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#083463] hover:bg-[#0D4480] rounded-lg"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Post Notice
+                  {noticePhone.trim() && noticeEmail.trim()
+                    ? `Post & Send (${noticeDeliveryMode})`
+                    : noticePhone.trim()
+                    ? 'Post & Send WhatsApp'
+                    : noticeEmail.trim()
+                    ? 'Post & Send Email'
+                    : 'Post Notice'}
                 </button>
               </div>
+              {lastNoticeDispatch && (
+                <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-600">
+                    Ready to send <span className="font-semibold text-slate-800">{lastNoticeDispatch.title}</span>:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {lastNoticeDispatch.waUrl && (
+                      <a
+                        href={lastNoticeDispatch.waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-[#16A34A] hover:underline"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Open WhatsApp ({lastNoticeDispatch.phone})</span>
+                      </a>
+                    )}
+                    {lastNoticeDispatch.mailtoUrl && (
+                      <a
+                        href={lastNoticeDispatch.mailtoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-[#1D599F] hover:underline"
+                      >
+                        <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Send Email ({lastNoticeDispatch.email})</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
             </form>
           )}
 
@@ -1085,18 +1284,47 @@ export function NotificationsView({
             </div>
           ) : (
             <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">
-              {announcements.map((ann) => (
-                <div key={ann.id} className="py-3.5">
-                  <div className="flex items-center justify-between gap-4">
-                    <p className="text-sm font-semibold text-slate-900">{ann.title}</p>
-                    <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
-                      {ann.date}
-                    </span>
+              {announcements.map((ann) => {
+                const contact = noticeContacts[`${ann.title}::${ann.date}`];
+                return (
+                  <div key={ann.id} className="py-3.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <p className="text-sm font-semibold text-slate-900">{ann.title}</p>
+                      <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                        {ann.date}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs font-medium text-[#1D599F]">{ann.audience}</p>
+                    <p className="mt-1 text-xs text-slate-600 leading-relaxed">{ann.details}</p>
+                    {contact && (contact.waUrl || contact.mailtoUrl) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                        {contact.waUrl && (
+                          <a
+                            href={contact.waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-[#16A34A] hover:underline"
+                          >
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            <span>WhatsApp ({contact.phone})</span>
+                          </a>
+                        )}
+                        {contact.mailtoUrl && (
+                          <a
+                            href={contact.mailtoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-[#1D599F] hover:underline"
+                          >
+                            <Mail className="w-3 h-3" aria-hidden="true" />
+                            <span>Email ({contact.email})</span>
+                          </a>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <p className="mt-0.5 text-xs font-medium text-[#1D599F]">{ann.audience}</p>
-                  <p className="mt-1 text-xs text-slate-600 leading-relaxed">{ann.details}</p>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
