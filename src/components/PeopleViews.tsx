@@ -178,7 +178,7 @@ export function StudentsView({
       guardian: guardian.trim(),
       phone: phoneCheck.formatted,
       address: address.trim(),
-      attendancePct: 95,
+      attendancePct: 0,
       feeStatus,
       status: 'Active',
       photoUrl: photoUrl || undefined,

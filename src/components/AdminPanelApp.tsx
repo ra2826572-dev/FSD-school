@@ -1945,6 +1945,7 @@ function AdminPanelContent() {
                   (activeProfileStudent ? (
                     <StudentProfileView
                       student={activeProfileStudent}
+                      attendanceRecords={state.attendanceRecords}
                       feeTransactions={state.feeTransactions}
                       examMarks={state.examMarks}
                       allExamMarks={state.examMarks}

@@ -171,6 +171,44 @@ export async function syncUserToSupabase(
   }
 }
 
+export async function canEmailSyncWithSupabase(userEmail?: string | null): Promise<{
+  allowed: boolean;
+  ownerEmail: string | null;
+}> {
+  const normalized = userEmail?.trim().toLowerCase() || '';
+  if (!normalized) return { allowed: false, ownerEmail: null };
+  try {
+    const [settingsRes, studentsRes, teachersRes] = await Promise.all([
+      supabase.from('school_settings').select('contact_email, is_registered').limit(1).maybeSingle(),
+      supabase.from('students').select('id').limit(1),
+      supabase.from('teachers').select('id').limit(1),
+    ]);
+
+    if (settingsRes.error) {
+      return { allowed: false, ownerEmail: null };
+    }
+
+    const row = settingsRes.data;
+    const ownerEmail = row?.contact_email?.trim().toLowerCase() || null;
+    const hasRows =
+      Boolean(row?.is_registered) ||
+      (studentsRes.data?.length ?? 0) > 0 ||
+      (teachersRes.data?.length ?? 0) > 0;
+
+    if (!hasRows) {
+      return { allowed: true, ownerEmail };
+    }
+
+    if (ownerEmail) {
+      return { allowed: ownerEmail === normalized, ownerEmail };
+    }
+
+    return { allowed: false, ownerEmail: null };
+  } catch {
+    return { allowed: false, ownerEmail: null };
+  }
+}
+
 export async function syncSchoolSettingsToSupabase(settings: SchoolSettings): Promise<void> {
   try {
     const { data: existing } = await supabase

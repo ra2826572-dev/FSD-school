@@ -40,6 +40,7 @@ import {
 } from '../utils/dateKarachi';
 import {
   clearSchoolDataInSupabase,
+  canEmailSyncWithSupabase,
   deleteExamFromSupabase,
   deleteStudentFromSupabase,
   deleteTeacherAttendanceFromSupabase,
@@ -63,12 +64,27 @@ import {
   syncTimetableSlotToSupabase,
 } from '../lib/supabaseSync';
 
-const SHARED_SCHOOL_STORAGE_KEY = 'fsd_school_workspace_v5_shared';
+const GUEST_EMPTY_STORAGE_KEY = '__fsd_guest_empty__';
 const STORAGE_V5_PREFIX = 'fsd_school_workspace_v5_';
-const STORAGE_V4_PREFIX = 'fsd_school_workspace_v4_';
 
-function getStorageKey(_userEmail?: string): string {
-  return SHARED_SCHOOL_STORAGE_KEY;
+export function getStorageKey(userEmail?: string): string {
+  const normalized = userEmail?.trim().toLowerCase() || '';
+  if (!normalized) return GUEST_EMPTY_STORAGE_KEY;
+  return `${STORAGE_V5_PREFIX}email_${encodeURIComponent(normalized)}`;
+}
+
+export function hasRegisteredSchoolForEmail(userEmail?: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const key = getStorageKey(userEmail);
+  if (key === GUEST_EMPTY_STORAGE_KEY) return false;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<SchoolState> | null;
+    return Boolean(parsed?.settings?.isRegistered);
+  } catch {
+    return false;
+  }
 }
 
 function safeKey(value: unknown): string {
@@ -357,96 +373,23 @@ function mergeSchoolStates(primary: SchoolState, secondary: SchoolState): School
 }
 
 function loadSchoolState(storageKey: string, userEmail?: string): SchoolState {
+  const normalizedEmail = userEmail?.trim().toLowerCase() || '';
   const emptyDefaults = createEmptySchoolState({
     isRegistered: false,
-    contactEmail: userEmail || 'admin@fsdschool.edu.pk',
+    contactEmail: normalizedEmail,
   });
-  if (typeof window === 'undefined') {
+  if (typeof window === 'undefined' || storageKey === GUEST_EMPTY_STORAGE_KEY) {
     return emptyDefaults;
   }
   try {
-    let mergedState: SchoolState | null = null;
-    try {
-      const rawShared = window.localStorage.getItem(storageKey);
-      if (rawShared) {
-        mergedState = normalizeParsedSchoolState(
-          JSON.parse(rawShared) as Partial<SchoolState>,
-          emptyDefaults
-        );
-      }
-    } catch {
-      mergedState = null;
+    const rawEmailState = window.localStorage.getItem(storageKey);
+    if (!rawEmailState) {
+      return emptyDefaults;
     }
-
-    // Migrate any legacy per-email v5 workspaces into the canonical shared workspace
-    const legacyV5Keys: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i += 1) {
-      const k = window.localStorage.key(i);
-      if (k && k.startsWith(STORAGE_V5_PREFIX) && k !== storageKey) {
-        legacyV5Keys.push(k);
-      }
-    }
-
-    if (legacyV5Keys.length > 0) {
-      for (const legacyKey of legacyV5Keys) {
-        const legacyRaw = window.localStorage.getItem(legacyKey);
-        if (!legacyRaw) continue;
-        try {
-          const parsedLegacy = normalizeParsedSchoolState(
-            JSON.parse(legacyRaw) as Partial<SchoolState>,
-            emptyDefaults
-          );
-          mergedState = mergedState ? mergeSchoolStates(mergedState, parsedLegacy) : parsedLegacy;
-        } catch {
-          // Ignore malformed legacy entry
-        }
-      }
-
-      // Free legacy slots first so writing the canonical workspace does not hit QuotaExceededError
-      for (const legacyKey of legacyV5Keys) {
-        try {
-          window.localStorage.removeItem(legacyKey);
-        } catch {
-          // Ignore storage removal errors
-        }
-      }
-      if (mergedState) {
-        try {
-          window.localStorage.setItem(storageKey, JSON.stringify(mergedState));
-        } catch {
-          // Keep mergedState in memory even if localStorage quota is full
-        }
-      }
-    }
-
-    if (mergedState) {
-      return mergedState;
-    }
-
-    // Preserve school registration settings from prior v4 storage while clearing stale seeded data
-    for (let i = 0; i < window.localStorage.length; i += 1) {
-      const k = window.localStorage.key(i);
-      if (k && k.startsWith(STORAGE_V4_PREFIX)) {
-        const v4Raw = window.localStorage.getItem(k);
-        if (!v4Raw) continue;
-        try {
-          const v4Parsed = JSON.parse(v4Raw) as Partial<SchoolState>;
-          if (v4Parsed && typeof v4Parsed === 'object' && isRecord(v4Parsed.settings)) {
-            return {
-              ...emptyDefaults,
-              settings: {
-                ...emptyDefaults.settings,
-                ...v4Parsed.settings,
-              },
-            };
-          }
-        } catch {
-          // Ignore malformed v4 storage
-        }
-      }
-    }
-
-    return emptyDefaults;
+    return normalizeParsedSchoolState(
+      JSON.parse(rawEmailState) as Partial<SchoolState>,
+      emptyDefaults
+    );
   } catch {
     return emptyDefaults;
   }
@@ -483,44 +426,78 @@ function stateHasRecords(st: SchoolState): boolean {
 }
 
 export function useSchoolStore(userEmail?: string) {
-  const storageKey = getStorageKey(userEmail);
+  const normalizedEmail = userEmail?.trim().toLowerCase() || '';
+  const storageKey = getStorageKey(normalizedEmail);
   const storageKeyRef = useRef(storageKey);
   storageKeyRef.current = storageKey;
-  const userEmailRef = useRef(userEmail);
-  userEmailRef.current = userEmail;
+  const userEmailRef = useRef(normalizedEmail);
+  userEmailRef.current = normalizedEmail;
 
   const [store, setStore] = useState<{ key: string; state: SchoolState }>(() => ({
     key: '__ssr_unhydrated__',
     state: createEmptySchoolState({
       isRegistered: false,
-      contactEmail: userEmail || 'admin@fsdschool.edu.pk',
+      contactEmail: normalizedEmail,
     }),
   }));
 
-  const state = store.state;
+  const state = useMemo(() => {
+    if (store.key === storageKey) return store.state;
+    return createEmptySchoolState({
+      isRegistered: false,
+      contactEmail: normalizedEmail,
+    });
+  }, [store.key, store.state, storageKey, normalizedEmail]);
+
   const stateRef = useRef(state);
   stateRef.current = state;
   const syncedUserRef = useRef<string | null>(null);
   const localSettingsDirtyRef = useRef(false);
+  const supabaseOwnerCacheRef = useRef<{ email: string; allowed: boolean } | null>(null);
+
+  const checkCloudOwnership = useCallback(async (email: string): Promise<boolean> => {
+    const clean = email.trim().toLowerCase();
+    if (!clean) return false;
+    const cached = supabaseOwnerCacheRef.current;
+    if (cached && cached.email === clean) {
+      return cached.allowed;
+    }
+    const { allowed } = await canEmailSyncWithSupabase(clean);
+    supabaseOwnerCacheRef.current = { email: clean, allowed };
+    return allowed;
+  }, []);
+
+  const runIfCloudOwned = useCallback(
+    async (task: () => Promise<unknown> | void) => {
+      const activeEmail = userEmailRef.current;
+      if (!activeEmail) return;
+      const allowed = await checkCloudOwnership(activeEmail);
+      if (!allowed) return;
+      await task();
+    },
+    [checkCloudOwnership]
+  );
 
   useEffect(() => {
     if (store.key !== storageKey) {
+      localSettingsDirtyRef.current = false;
+      supabaseOwnerCacheRef.current = null;
       let loaded: SchoolState;
       try {
-        loaded = loadSchoolState(storageKey, userEmail);
+        loaded = loadSchoolState(storageKey, normalizedEmail);
       } catch {
         loaded = createEmptySchoolState({
           isRegistered: false,
-          contactEmail: userEmail || 'admin@fsdschool.edu.pk',
+          contactEmail: normalizedEmail,
         });
       }
       stateRef.current = loaded;
       setStore({ key: storageKey, state: loaded });
     }
-  }, [storageKey, store.key, userEmail]);
+  }, [storageKey, store.key, normalizedEmail]);
 
   useEffect(() => {
-    if (store.key !== storageKey) return;
+    if (store.key !== storageKey || storageKey === GUEST_EMPTY_STORAGE_KEY) return;
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(store.state));
     } catch {
@@ -528,14 +505,20 @@ export function useSchoolStore(userEmail?: string) {
     }
   }, [storageKey, store]);
 
-  // Keep Dashboard (/) and Admin Panel (/admn) synced in real time across tabs
+  // Keep Dashboard (/) and Admin Panel (/admn) synced in real time across tabs for the SAME email
   useEffect(() => {
     const handleStorageChange = (event: StorageEvent) => {
-      if (event.key !== storageKeyRef.current || !event.newValue) return;
+      if (
+        event.key !== storageKeyRef.current ||
+        storageKeyRef.current === GUEST_EMPTY_STORAGE_KEY ||
+        !event.newValue
+      ) {
+        return;
+      }
       try {
         const emptyDefaults = createEmptySchoolState({
           isRegistered: false,
-          contactEmail: userEmailRef.current || 'admin@fsdschool.edu.pk',
+          contactEmail: userEmailRef.current,
         });
         const nextParsed = normalizeParsedSchoolState(
           JSON.parse(event.newValue) as Partial<SchoolState>,
@@ -560,10 +543,12 @@ export function useSchoolStore(userEmail?: string) {
           curr.key === activeKey ? curr.state : loadSchoolState(activeKey, activeEmail);
         const next = typeof updater === 'function' ? updater(base) : updater;
         stateRef.current = next;
-        try {
-          window.localStorage.setItem(activeKey, JSON.stringify(next));
-        } catch {
-          // Ignore storage quota errors
+        if (activeKey !== GUEST_EMPTY_STORAGE_KEY) {
+          try {
+            window.localStorage.setItem(activeKey, JSON.stringify(next));
+          } catch {
+            // Ignore storage quota errors
+          }
         }
         return { key: activeKey, state: next };
       });
@@ -574,7 +559,11 @@ export function useSchoolStore(userEmail?: string) {
   const applySupabaseSnapshotMerge = useCallback(
     (snapshot: Partial<SchoolState>) => {
       try {
-        const emptyDefaults = createEmptySchoolState({ isRegistered: false });
+        const activeEmail = userEmailRef.current;
+        const emptyDefaults = createEmptySchoolState({
+          isRegistered: false,
+          contactEmail: activeEmail,
+        });
         const snapshotState = normalizeParsedSchoolState(snapshot, emptyDefaults);
         let mergedForPush: SchoolState | null = null;
         let needsPushToCloud = false;
@@ -589,6 +578,8 @@ export function useSchoolStore(userEmail?: string) {
               ? {
                   ...prev.settings,
                   ...snapshot.settings,
+                  contactEmail:
+                    prev.settings.contactEmail || snapshot.settings.contactEmail || activeEmail,
                   schoolLogoUrl: snapshot.settings.schoolLogoUrl || prev.settings.schoolLogoUrl,
                   isRegistered: snapshot.settings.isRegistered || prev.settings.isRegistered,
                 }
@@ -633,22 +624,29 @@ export function useSchoolStore(userEmail?: string) {
     [setState]
   );
 
-  // Hydrate or backfill with Supabase once per active session
+  // Hydrate or backfill with Supabase ONLY when the cloud workspace belongs to this exact email
   useEffect(() => {
-    if (store.key !== storageKey || !userEmail) return;
-    const syncKey = `${storageKey}::${userEmail}`;
+    if (store.key !== storageKey || !normalizedEmail) return;
+    const syncKey = `${storageKey}::${normalizedEmail}`;
     if (syncedUserRef.current === syncKey) return;
     syncedUserRef.current = syncKey;
 
     let cancelled = false;
-    void fetchSchoolSnapshotFromSupabase()
-      .then((snapshot) => {
+    void checkCloudOwnership(normalizedEmail)
+      .then(async (allowed) => {
+        if (cancelled || !allowed) return;
+        const snapshot = await fetchSchoolSnapshotFromSupabase();
         if (cancelled) return;
         const current = stateRef.current;
         if (snapshot) {
+          const snapshotOwner = snapshot.settings?.contactEmail?.trim().toLowerCase() || '';
+          if (snapshotOwner && snapshotOwner !== normalizedEmail) {
+            supabaseOwnerCacheRef.current = { email: normalizedEmail, allowed: false };
+            return;
+          }
           applySupabaseSnapshotMerge(snapshot);
         } else if (stateHasRecords(current)) {
-          void pushFullStateToSupabase(current).catch(() => undefined);
+          await pushFullStateToSupabase(current);
         }
       })
       .catch(() => undefined);
@@ -656,7 +654,7 @@ export function useSchoolStore(userEmail?: string) {
     return () => {
       cancelled = true;
     };
-  }, [storageKey, store.key, userEmail, applySupabaseSnapshotMerge]);
+  }, [storageKey, store.key, normalizedEmail, checkCloudOwnership, applySupabaseSnapshotMerge]);
 
   const refreshStore = useCallback(() => {
     const activeKey = storageKeyRef.current;
@@ -665,16 +663,25 @@ export function useSchoolStore(userEmail?: string) {
     stateRef.current = loaded;
     setStore({ key: activeKey, state: loaded });
 
-    void fetchSchoolSnapshotFromSupabase()
-      .then((snapshot) => {
+    if (!activeEmail) return;
+    supabaseOwnerCacheRef.current = null;
+    void checkCloudOwnership(activeEmail)
+      .then(async (allowed) => {
+        if (!allowed) return;
+        const snapshot = await fetchSchoolSnapshotFromSupabase();
         if (snapshot) {
+          const snapshotOwner = snapshot.settings?.contactEmail?.trim().toLowerCase() || '';
+          if (snapshotOwner && snapshotOwner !== activeEmail) {
+            supabaseOwnerCacheRef.current = { email: activeEmail, allowed: false };
+            return;
+          }
           applySupabaseSnapshotMerge(snapshot);
         } else if (stateHasRecords(stateRef.current)) {
-          void pushFullStateToSupabase(stateRef.current).catch(() => undefined);
+          await pushFullStateToSupabase(stateRef.current);
         }
       })
       .catch(() => undefined);
-  }, [applySupabaseSnapshotMerge]);
+  }, [checkCloudOwnership, applySupabaseSnapshotMerge]);
 
   const metrics = useMemo(() => {
     const totalStudents = state.students.length;
@@ -831,7 +838,7 @@ export function useSchoolStore(userEmail?: string) {
           {
             id: `doc-${ts}-2`,
             title: 'Admission Form',
-            status: 'Verified',
+            status: 'Pending',
             updatedAt: 'Today',
           },
         ],
@@ -874,12 +881,14 @@ export function useSchoolStore(userEmail?: string) {
         };
       });
 
-      void syncStudentToSupabase(newStudent);
-      if (createdClass) {
-        void syncClassToSupabase(createdClass);
-      }
+      void runIfCloudOwned(async () => {
+        await syncStudentToSupabase(newStudent);
+        if (createdClass) {
+          await syncClassToSupabase(createdClass);
+        }
+      });
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const deleteStudent = useCallback(
@@ -902,9 +911,9 @@ export function useSchoolStore(userEmail?: string) {
             : prev.activityLog,
         };
       });
-      void deleteStudentFromSupabase(target?.rollNo, id);
+      void runIfCloudOwned(() => deleteStudentFromSupabase(target?.rollNo, id));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const toggleStudentDocument = useCallback(
@@ -945,10 +954,10 @@ export function useSchoolStore(userEmail?: string) {
       }));
 
       if (updatedStudent) {
-        void syncStudentToSupabase(updatedStudent);
+        void runIfCloudOwned(() => syncStudentToSupabase(updatedStudent));
       }
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const addTeacher = useCallback(
@@ -1006,11 +1015,13 @@ export function useSchoolStore(userEmail?: string) {
         ].slice(0, 12),
       }));
 
-      void syncTeacherToSupabase(newTeacher);
-      void syncTeacherAttendanceToSupabase(newAttendance);
-      void syncTeacherSalaryToSupabase(newSalary);
+      void runIfCloudOwned(async () => {
+        await syncTeacherToSupabase(newTeacher);
+        await syncTeacherAttendanceToSupabase(newAttendance);
+        await syncTeacherSalaryToSupabase(newSalary);
+      });
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const deleteTeacher = useCallback(
@@ -1022,9 +1033,9 @@ export function useSchoolStore(userEmail?: string) {
         teacherAttendance: prev.teacherAttendance.filter((a) => a.teacherId !== id),
         teacherSalaries: prev.teacherSalaries.filter((s) => s.teacherId !== id),
       }));
-      void deleteTeacherFromSupabase(target?.employeeId, id);
+      void runIfCloudOwned(() => deleteTeacherFromSupabase(target?.employeeId, id));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const upsertTeacherAttendance = useCallback(
@@ -1091,9 +1102,9 @@ export function useSchoolStore(userEmail?: string) {
         };
       });
 
-      void syncTeacherAttendanceToSupabase(nextRecord);
+      void runIfCloudOwned(() => syncTeacherAttendanceToSupabase(nextRecord));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const setTeacherAttendanceStatus = useCallback(
@@ -1114,9 +1125,9 @@ export function useSchoolStore(userEmail?: string) {
         ...prev,
         teacherAttendance: prev.teacherAttendance.filter((a) => a.id !== id),
       }));
-      void deleteTeacherAttendanceFromSupabase(target);
+      void runIfCloudOwned(() => deleteTeacherAttendanceFromSupabase(target));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const addTeacherSalary = useCallback(
@@ -1139,9 +1150,9 @@ export function useSchoolStore(userEmail?: string) {
           ...prev.activityLog,
         ].slice(0, 12),
       }));
-      void syncTeacherSalaryToSupabase(newSalary);
+      void runIfCloudOwned(() => syncTeacherSalaryToSupabase(newSalary));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const updateTeacherSalary = useCallback(
@@ -1203,10 +1214,10 @@ export function useSchoolStore(userEmail?: string) {
       }));
 
       if (updatedSalary) {
-        void syncTeacherSalaryToSupabase(updatedSalary);
+        void runIfCloudOwned(() => syncTeacherSalaryToSupabase(updatedSalary));
       }
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const deleteTeacherSalary = useCallback(
@@ -1216,9 +1227,9 @@ export function useSchoolStore(userEmail?: string) {
         ...prev,
         teacherSalaries: prev.teacherSalaries.filter((s) => s.id !== salaryId),
       }));
-      void deleteTeacherSalaryFromSupabase(target);
+      void runIfCloudOwned(() => deleteTeacherSalaryFromSupabase(target));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const markTeacherSalaryPaid = useCallback(
@@ -1274,9 +1285,9 @@ export function useSchoolStore(userEmail?: string) {
         };
       });
 
-      void syncClassToSupabase(classToSync);
+      void runIfCloudOwned(() => syncClassToSupabase(classToSync));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const saveStudentAttendanceSession = useCallback(
@@ -1389,16 +1400,18 @@ export function useSchoolStore(userEmail?: string) {
         };
       });
 
-      if (needClassInsert) {
-        void syncClassToSupabase({
-          id: payload.classId,
-          className: payload.className,
-          classTeacher: payload.classTeacher || 'Class Teacher',
-        });
-      }
-      void syncAttendanceSessionToSupabase(nextSession, newEntries);
+      void runIfCloudOwned(async () => {
+        if (needClassInsert) {
+          await syncClassToSupabase({
+            id: payload.classId,
+            className: payload.className,
+            classTeacher: payload.classTeacher || 'Class Teacher',
+          });
+        }
+        await syncAttendanceSessionToSupabase(nextSession, newEntries);
+      });
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const updateStudentAttendanceRecord = useCallback(
@@ -1473,10 +1486,12 @@ export function useSchoolStore(userEmail?: string) {
       });
 
       if (updatedSessForSync) {
-        void syncAttendanceSessionToSupabase(updatedSessForSync, updatedRecordsForSync);
+        void runIfCloudOwned(() =>
+          syncAttendanceSessionToSupabase(updatedSessForSync, updatedRecordsForSync)
+        );
       }
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const addClassAttendance = useCallback(
@@ -1611,10 +1626,10 @@ export function useSchoolStore(userEmail?: string) {
       });
 
       if (updatedTxForSync) {
-        void syncFeeTransactionToSupabase(updatedTxForSync);
+        void runIfCloudOwned(() => syncFeeTransactionToSupabase(updatedTxForSync));
       }
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const addFeeTransaction = useCallback(
@@ -1632,9 +1647,9 @@ export function useSchoolStore(userEmail?: string) {
           ...prev.activityLog,
         ].slice(0, 12),
       }));
-      void syncFeeTransactionToSupabase(newTx);
+      void runIfCloudOwned(() => syncFeeTransactionToSupabase(newTx));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const addExam = useCallback(
@@ -1648,9 +1663,9 @@ export function useSchoolStore(userEmail?: string) {
           ...prev.activityLog,
         ].slice(0, 12),
       }));
-      void syncExamToSupabase(newExam);
+      void runIfCloudOwned(() => syncExamToSupabase(newExam));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const deleteExam = useCallback(
@@ -1660,9 +1675,9 @@ export function useSchoolStore(userEmail?: string) {
         ...prev,
         exams: prev.exams.filter((e) => e.id !== id),
       }));
-      void deleteExamFromSupabase(target);
+      void runIfCloudOwned(() => deleteExamFromSupabase(target));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const saveStudentMarks = useCallback(
@@ -1702,9 +1717,9 @@ export function useSchoolStore(userEmail?: string) {
         };
       });
 
-      void syncExamMarkToSupabase(savedMark, parentExam);
+      void runIfCloudOwned(() => syncExamMarkToSupabase(savedMark, parentExam));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const addAnnouncement = useCallback(
@@ -1718,9 +1733,9 @@ export function useSchoolStore(userEmail?: string) {
           ...prev.activityLog,
         ].slice(0, 12),
       }));
-      void syncAnnouncementToSupabase(newAnn);
+      void runIfCloudOwned(() => syncAnnouncementToSupabase(newAnn));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const markAllAnnouncementsRead = useCallback(() => {
@@ -1728,8 +1743,8 @@ export function useSchoolStore(userEmail?: string) {
       ...prev,
       announcements: prev.announcements.map((a) => ({ ...a, unread: false })),
     }));
-    void markAllAnnouncementsReadInSupabase();
-  }, [setState]);
+    void runIfCloudOwned(() => markAllAnnouncementsReadInSupabase());
+  }, [setState, runIfCloudOwned]);
 
   const sendSmsAlert = useCallback(
     (log: Omit<SmsLogItem, 'id' | 'sentAt' | 'status'>) => {
@@ -1768,9 +1783,9 @@ export function useSchoolStore(userEmail?: string) {
         ...prev,
         timetable: [...prev.timetable, newSlot],
       }));
-      void syncTimetableSlotToSupabase(newSlot);
+      void runIfCloudOwned(() => syncTimetableSlotToSupabase(newSlot));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const addLibraryBook = useCallback(
@@ -1780,9 +1795,9 @@ export function useSchoolStore(userEmail?: string) {
         ...prev,
         libraryBooks: [newBook, ...prev.libraryBooks],
       }));
-      void syncLibraryBookToSupabase(newBook);
+      void runIfCloudOwned(() => syncLibraryBookToSupabase(newBook));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const toggleLibraryBookIssue = useCallback(
@@ -1858,10 +1873,10 @@ export function useSchoolStore(userEmail?: string) {
       }));
 
       if (updatedBookForSync) {
-        void syncLibraryBookToSupabase(updatedBookForSync);
+        void runIfCloudOwned(() => syncLibraryBookToSupabase(updatedBookForSync));
       }
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const updateSettings = useCallback(
@@ -1875,9 +1890,9 @@ export function useSchoolStore(userEmail?: string) {
         ...prev,
         settings: { ...prev.settings, ...nextSettings },
       }));
-      void syncSchoolSettingsToSupabase(merged);
+      void runIfCloudOwned(() => syncSchoolSettingsToSupabase(merged));
     },
-    [setState]
+    [setState, runIfCloudOwned]
   );
 
   const clearAllData = useCallback(() => {
@@ -1890,21 +1905,9 @@ export function useSchoolStore(userEmail?: string) {
       contactEmail: curr.settings.contactEmail,
       isRegistered: curr.settings.isRegistered,
     });
-    if (typeof window !== 'undefined') {
-      const toRemove: string[] = [];
-      for (let i = 0; i < window.localStorage.length; i += 1) {
-        const k = window.localStorage.key(i);
-        if (k && (k.startsWith(STORAGE_V5_PREFIX) || k.startsWith(STORAGE_V4_PREFIX)) && k !== storageKeyRef.current) {
-          toRemove.push(k);
-        }
-      }
-      for (const k of toRemove) {
-        window.localStorage.removeItem(k);
-      }
-    }
     setState(empty);
-    void clearSchoolDataInSupabase();
-  }, [setState]);
+    void runIfCloudOwned(() => clearSchoolDataInSupabase());
+  }, [setState, runIfCloudOwned]);
 
   const loadDemoData = useCallback(() => {
     const curr = stateRef.current;
@@ -1917,12 +1920,24 @@ export function useSchoolStore(userEmail?: string) {
       isRegistered: true,
     });
     setState(demo);
-    void pushFullStateToSupabase(demo);
-  }, [setState]);
+    void runIfCloudOwned(() => pushFullStateToSupabase(demo));
+  }, [setState, runIfCloudOwned]);
 
   const syncNowToSupabase = useCallback(async () => {
+    const activeEmail = userEmailRef.current;
+    if (!activeEmail) {
+      return { ok: false, error: 'Sign in with an email before syncing to Supabase.' };
+    }
+    const allowed = await checkCloudOwnership(activeEmail);
+    if (!allowed) {
+      return {
+        ok: false,
+        error:
+          'Cloud workspace in Supabase belongs to another email. This email workspace is saved separately in your browser.',
+      };
+    }
     return pushFullStateToSupabase(stateRef.current);
-  }, []);
+  }, [checkCloudOwnership]);
 
   const importFullState = useCallback(
     async (raw: Partial<SchoolState>) => {
@@ -1932,14 +1947,22 @@ export function useSchoolStore(userEmail?: string) {
         schoolLogoUrl: curr.settings.schoolLogoUrl,
         contactPhone: curr.settings.contactPhone,
         address: curr.settings.address,
-        contactEmail: curr.settings.contactEmail,
+        contactEmail: userEmailRef.current || curr.settings.contactEmail,
         isRegistered: curr.settings.isRegistered,
       });
       const normalized = normalizeParsedSchoolState(raw, defaults);
       setState(normalized);
+      const activeEmail = userEmailRef.current;
+      if (!activeEmail) {
+        return { ok: false, error: 'Saved locally.' };
+      }
+      const allowed = await checkCloudOwnership(activeEmail);
+      if (!allowed) {
+        return { ok: false, error: 'Saved separately for this email in browser storage.' };
+      }
       return pushFullStateToSupabase(normalized);
     },
-    [setState]
+    [setState, checkCloudOwnership]
   );
 
   return {

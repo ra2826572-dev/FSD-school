@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { TRANSLATIONS } from '../data/i18n';
 import { formatPKR } from '../data/initialSchoolData';
-import { useSchoolStore } from '../hooks/useSchoolStore';
+import { hasRegisteredSchoolForEmail, useSchoolStore } from '../hooks/useSchoolStore';
 import { syncUserToSupabase } from '../lib/supabaseSync';
 import type {
   AppLanguage,
@@ -63,8 +63,17 @@ import { ToastContainer, type ToastItem } from './Toast';
 
 const AUTH_STORAGE_KEY = 'fsd_active_session_v3';
 const LANG_STORAGE_KEY = 'fsd_lang_pref_v1';
-const PENDING_SETUP_STORAGE_KEY = 'fsd_pending_school_setup_v1';
+const PENDING_SETUP_PREFIX = 'fsd_pending_school_setup_email_';
+const LEGACY_PENDING_SETUP_STORAGE_KEY = 'fsd_pending_school_setup_v1';
 const SETUP_DONE_PREFIX = 'fsd_school_setup_done_';
+
+function getPendingSetupKey(email: string): string {
+  return `${PENDING_SETUP_PREFIX}${encodeURIComponent(email.trim().toLowerCase())}`;
+}
+
+function getSetupDoneKey(email: string): string {
+  return `${SETUP_DONE_PREFIX}${encodeURIComponent(email.trim().toLowerCase())}`;
+}
 
 function loadSavedUser(): AuthUser | null {
   if (typeof window === 'undefined') return null;
@@ -166,13 +175,12 @@ function SchoolAppContent() {
       setLang(loadSavedLang());
       if (savedUser) {
         try {
-          const pendingSetup = window.localStorage.getItem(PENDING_SETUP_STORAGE_KEY) === 'true';
-          const setupDone =
-            window.localStorage.getItem(`${SETUP_DONE_PREFIX}${savedUser.email.toLowerCase()}`) ===
-            '1';
-          if (pendingSetup) {
+          const pendingSetup =
+            window.localStorage.getItem(getPendingSetupKey(savedUser.email)) === 'true';
+          const hasRegisteredWorkspace = hasRegisteredSchoolForEmail(savedUser.email);
+          if (pendingSetup || !hasRegisteredWorkspace) {
             setShowSchoolSetup(true);
-            setIsFreshSetup(!setupDone);
+            setIsFreshSetup(!hasRegisteredWorkspace);
           }
         } catch {
           // Ignore storage errors
@@ -333,17 +341,20 @@ function SchoolAppContent() {
       overwriteProfile: authMode === 'signup',
     });
 
+    const normalizedEmail = syncedUser.email.trim().toLowerCase();
+    const hasRegisteredWorkspace = hasRegisteredSchoolForEmail(normalizedEmail);
     const needsSetupPage =
-      syncedUser.role === 'admin' || !state.settings.isRegistered || authMode === 'signup';
-    let hasDoneForEmail = false;
+      syncedUser.role === 'admin' || !hasRegisteredWorkspace || authMode === 'signup';
+    const freshSetup = authMode === 'signup' || !hasRegisteredWorkspace;
+
     try {
-      hasDoneForEmail =
-        window.localStorage.getItem(`${SETUP_DONE_PREFIX}${syncedUser.email.toLowerCase()}`) === '1';
+      const pendingKey = getPendingSetupKey(normalizedEmail);
       if (needsSetupPage) {
-        window.localStorage.setItem(PENDING_SETUP_STORAGE_KEY, 'true');
+        window.localStorage.setItem(pendingKey, 'true');
       } else {
-        window.localStorage.removeItem(PENDING_SETUP_STORAGE_KEY);
+        window.localStorage.removeItem(pendingKey);
       }
+      window.localStorage.removeItem(LEGACY_PENDING_SETUP_STORAGE_KEY);
       // Persist active session until user explicitly logs out
       window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(syncedUser));
     } catch {
@@ -352,9 +363,15 @@ function SchoolAppContent() {
 
     setAuthUser(syncedUser);
     setShowSchoolSetup(needsSetupPage);
-    setIsFreshSetup(authMode === 'signup' || !hasDoneForEmail || !state.settings.isRegistered);
+    setIsFreshSetup(freshSetup);
     setActiveSection('dashboard');
     setSelectedStudentId(null);
+    setHeaderSearch('');
+    setNotificationsOpen(false);
+    setAdminMenuOpen(false);
+    setMobileMenuOpen(false);
+    setReceiptTarget(null);
+    setReportTarget(null);
 
     if (error) {
       notify('error', `Signed in locally, but Supabase save failed: ${error}`);
@@ -366,15 +383,24 @@ function SchoolAppContent() {
   };
 
   const handleSignOut = () => {
+    const currentEmail = authUser?.email;
     setAuthUser(null);
     setShowSchoolSetup(false);
     setIsFreshSetup(false);
     setAdminMenuOpen(false);
     setNotificationsOpen(false);
+    setMobileMenuOpen(false);
     setHeaderSearch('');
+    setActiveSection('dashboard');
+    setSelectedStudentId(null);
+    setReceiptTarget(null);
+    setReportTarget(null);
     try {
       window.localStorage.removeItem(AUTH_STORAGE_KEY);
-      window.localStorage.removeItem(PENDING_SETUP_STORAGE_KEY);
+      window.localStorage.removeItem(LEGACY_PENDING_SETUP_STORAGE_KEY);
+      if (currentEmail) {
+        window.localStorage.removeItem(getPendingSetupKey(currentEmail));
+      }
     } catch {
       // Ignore storage errors
     }
@@ -496,6 +522,7 @@ function SchoolAppContent() {
     return (
       <>
         <RegisterSchoolPage
+          key={authUser.email}
           authUser={authUser}
           initialSchoolName={state.settings.schoolName}
           initialLogoUrl={state.settings.schoolLogoUrl}
@@ -512,11 +539,9 @@ function SchoolAppContent() {
               isRegistered: true,
             });
             try {
-              window.localStorage.removeItem(PENDING_SETUP_STORAGE_KEY);
-              window.localStorage.setItem(
-                `${SETUP_DONE_PREFIX}${authUser.email.toLowerCase()}`,
-                '1'
-              );
+              window.localStorage.removeItem(getPendingSetupKey(authUser.email));
+              window.localStorage.removeItem(LEGACY_PENDING_SETUP_STORAGE_KEY);
+              window.localStorage.setItem(getSetupDoneKey(authUser.email), '1');
             } catch {
               // Ignore storage errors
             }
@@ -529,7 +554,8 @@ function SchoolAppContent() {
             editingExisting
               ? () => {
                   try {
-                    window.localStorage.removeItem(PENDING_SETUP_STORAGE_KEY);
+                    window.localStorage.removeItem(getPendingSetupKey(authUser.email));
+                    window.localStorage.removeItem(LEGACY_PENDING_SETUP_STORAGE_KEY);
                   } catch {
                     // Ignore storage errors
                   }
@@ -1050,6 +1076,7 @@ function SchoolAppContent() {
                   (activeProfileStudent ? (
                     <StudentProfileView
                       student={activeProfileStudent}
+                      attendanceRecords={state.attendanceRecords}
                       feeTransactions={state.feeTransactions}
                       examMarks={state.examMarks}
                       allExamMarks={state.examMarks}

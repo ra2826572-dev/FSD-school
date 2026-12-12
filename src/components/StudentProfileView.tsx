@@ -21,12 +21,14 @@ import type {
   ExamSchedule,
   FeeTransaction,
   SchoolSettings,
+  StudentAttendanceEntry,
   StudentRecord,
 } from '../types/school';
 import { calculateGrade, formatOrdinal } from './Printables';
 
 interface StudentProfileViewProps {
   student: StudentRecord;
+  attendanceRecords?: StudentAttendanceEntry[];
   feeTransactions: FeeTransaction[];
   examMarks: ExamMarkRecord[];
   allExamMarks: ExamMarkRecord[];
@@ -49,6 +51,7 @@ type ProfileTab = 'attendance' | 'fees' | 'results' | 'documents';
 
 export function StudentProfileView({
   student,
+  attendanceRecords = [],
   feeTransactions,
   examMarks,
   allExamMarks,
@@ -71,16 +74,32 @@ export function StudentProfileView({
 
   const studentMarks = examMarks.filter((m) => m.studentId === student.id);
 
-  // Recent 12-day simulated breakdown consistent with student.attendancePct
-  const recentDays = Array.from({ length: 12 }, (_, i) => {
-    const dt = new Date(2025, 1, 1 + i);
-    const threshold = Math.round((student.attendancePct / 100) * 12);
-    const present = i < threshold;
-    return {
-      date: dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      status: present ? 'Present' : 'Absent',
-    };
-  }).reverse();
+  const studentAttendance = attendanceRecords
+    .filter(
+      (rec) =>
+        rec.studentId === student.id ||
+        (Boolean(student.rollNo) &&
+          rec.rollNumber.trim().toLowerCase() === student.rollNo.trim().toLowerCase())
+    )
+    .sort((a, b) => b.attendanceDate.localeCompare(a.attendanceDate));
+
+  const hasAttendanceRecords = studentAttendance.length > 0;
+  const presentCount = studentAttendance.filter((r) => r.status === 'Present').length;
+  const displayAttendancePct = hasAttendanceRecords
+    ? Math.round((presentCount / studentAttendance.length) * 100)
+    : 0;
+
+  const formatAttendanceDate = (isoOrRaw: string): string => {
+    const parsed = new Date(`${isoOrRaw}T00:00:00`);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      });
+    }
+    return isoOrRaw;
+  };
 
   const initials = student.name
     .split(' ')
@@ -179,7 +198,7 @@ export function StudentProfileView({
             <div className="text-left md:text-right">
               <p className="text-xs text-slate-500">Attendance Rate</p>
               <p className="text-xl font-bold text-[#083463] tabular-nums">
-                {student.attendancePct}%
+                {hasAttendanceRecords ? `${displayAttendancePct}%` : '0%'}
               </p>
             </div>
             <div className="text-left md:text-right">
@@ -243,56 +262,80 @@ export function StudentProfileView({
                   Minimum required threshold: {settings.attendanceThreshold}%
                 </p>
               </div>
-              <span
-                className={`text-xs font-semibold ${
-                  student.attendancePct >= settings.attendanceThreshold
-                    ? 'text-[#16A34A]'
-                    : 'text-[#DC2626]'
-                }`}
-              >
-                {student.attendancePct >= settings.attendanceThreshold
-                  ? 'Meets Campus Benchmark'
-                  : 'Below Threshold — Parent Alert Recommended'}
-              </span>
+              {hasAttendanceRecords ? (
+                <span
+                  className={`text-xs font-semibold ${
+                    displayAttendancePct >= settings.attendanceThreshold
+                      ? 'text-[#16A34A]'
+                      : 'text-[#DC2626]'
+                  }`}
+                >
+                  {displayAttendancePct >= settings.attendanceThreshold
+                    ? 'Meets Campus Benchmark'
+                    : 'Below Threshold — Parent Alert Recommended'}
+                </span>
+              ) : (
+                <span className="text-xs font-medium text-slate-400">
+                  No attendance marked yet
+                </span>
+              )}
             </div>
 
             <div className="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
               <div
                 className="h-full bg-[#1D599F] rounded-full transition-all"
-                style={{ width: `${Math.min(100, student.attendancePct)}%` }}
+                style={{ width: `${Math.min(100, displayAttendancePct)}%` }}
               />
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                    <th className="py-2 pr-4">Date</th>
-                    <th className="py-2 px-4">Class</th>
-                    <th className="py-2 pl-4 text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {recentDays.map((row) => (
-                    <tr key={row.date}>
-                      <td className="py-2.5 pr-4 text-slate-700 tabular-nums">{row.date}</td>
-                      <td className="py-2.5 px-4 text-slate-600">
-                        {student.grade} · {student.section}
-                      </td>
-                      <td className="py-2.5 pl-4 text-right font-semibold text-xs">
-                        <span
-                          className={
-                            row.status === 'Present' ? 'text-[#16A34A]' : 'text-[#DC2626]'
-                          }
-                        >
-                          {row.status}
-                        </span>
-                      </td>
+            {!hasAttendanceRecords ? (
+              <div className="py-10 text-center">
+                <CalendarCheck2 className="w-8 h-8 text-slate-300 mx-auto" aria-hidden="true" />
+                <p className="mt-2 text-sm font-medium text-slate-700">
+                  No attendance marked yet
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Daily attendance entries marked for {student.name} will appear here.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                      <th className="py-2 pr-4">Date</th>
+                      <th className="py-2 px-4">Class</th>
+                      <th className="py-2 pl-4 text-right">Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {studentAttendance.map((row) => (
+                      <tr key={row.id}>
+                        <td className="py-2.5 pr-4 text-slate-700 tabular-nums">
+                          {formatAttendanceDate(row.attendanceDate)}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-600">
+                          {row.className || `${student.grade} · ${student.section}`}
+                        </td>
+                        <td className="py-2.5 pl-4 text-right font-semibold text-xs">
+                          <span
+                            className={
+                              row.status === 'Present'
+                                ? 'text-[#16A34A]'
+                                : row.status === 'Leave'
+                                ? 'text-[#D97706]'
+                                : 'text-[#DC2626]'
+                            }
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 

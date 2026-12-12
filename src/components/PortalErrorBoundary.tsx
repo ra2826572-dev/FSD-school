@@ -43,6 +43,14 @@ export class PortalErrorBoundary extends Component<
   handleResetCacheAndReload = () => {
     if (typeof window !== 'undefined') {
       try {
+        const rawSession = window.localStorage.getItem('fsd_active_session_v3');
+        if (rawSession) {
+          const parsed = JSON.parse(rawSession) as { email?: string } | null;
+          const email = parsed?.email?.trim().toLowerCase();
+          if (email) {
+            window.localStorage.removeItem(`fsd_school_workspace_v5_email_${encodeURIComponent(email)}`);
+          }
+        }
         window.localStorage.removeItem('fsd_school_workspace_v5_shared');
         window.localStorage.removeItem('fsd_active_session_v3');
       } catch {
