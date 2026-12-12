@@ -2,5 +2,7 @@
   "name": "Greenfield High School — School Management Software",
   "description": "Comprehensive school management dashboard for Greenfield High School featuring student records, teacher directory, attendance tracking, fee collection, exam schedules, timetable, library, and academic reports.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

@@ -582,6 +582,7 @@ export function useSchoolStore(userEmail?: string) {
                     prev.settings.contactEmail || snapshot.settings.contactEmail || activeEmail,
                   schoolLogoUrl: snapshot.settings.schoolLogoUrl || prev.settings.schoolLogoUrl,
                   isRegistered: snapshot.settings.isRegistered || prev.settings.isRegistered,
+                  aiConfig: prev.settings.aiConfig,
                 }
               : prev.settings;
 

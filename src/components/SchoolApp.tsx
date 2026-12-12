@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Bot,
   CalendarCheck2,
   CalendarDays,
   CheckCircle2,
@@ -31,6 +32,7 @@ import {
 import { TRANSLATIONS } from '../data/i18n';
 import { formatPKR } from '../data/initialSchoolData';
 import { hasRegisteredSchoolForEmail, useSchoolStore } from '../hooks/useSchoolStore';
+import type { AIReportPayload } from '../lib/aiSchoolEngine';
 import { syncUserToSupabase } from '../lib/supabaseSync';
 import type {
   AppLanguage,
@@ -42,6 +44,8 @@ import type {
   UserRole,
 } from '../types/school';
 import { AttendanceView, ExamsView, TimetableView } from './AcademicsViews';
+import { AIAssistantView } from './AIAssistantView';
+import { AIReportModal } from './AIReportModal';
 import { PageSkeleton } from './ConfirmDialog';
 import { DashboardView } from './DashboardView';
 import {
@@ -123,6 +127,7 @@ const ALL_NAV_ITEMS: Array<{
   { id: 'timetable', icon: CalendarDays, roles: ['admin', 'teacher', 'student', 'parent'] },
   { id: 'library', icon: BookOpen, roles: ['admin', 'teacher', 'student'] },
   { id: 'notifications', icon: MessageSquare, roles: ['admin', 'teacher', 'student', 'parent'] },
+  { id: 'ai_assistant', icon: Bot, roles: ['admin', 'teacher', 'student', 'parent'] },
   { id: 'reports', icon: BarChart3, roles: ['admin'] },
   { id: 'settings', icon: Settings, roles: ['admin'] },
 ];
@@ -154,6 +159,7 @@ function SchoolAppContent() {
 
   // Printable modals
   const [receiptTarget, setReceiptTarget] = useState<FeeTransaction | null>(null);
+  const [aiReportTarget, setAiReportTarget] = useState<AIReportPayload | null>(null);
   const [reportTarget, setReportTarget] = useState<{
     markRecord: ExamMarkRecord;
     exam: ExamSchedule;
@@ -199,6 +205,12 @@ function SchoolAppContent() {
     }
 
     if (savedUser) {
+      void fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: savedUser.email, portal: 'portal' }),
+      }).catch(() => undefined);
+
       void syncUserToSupabase(savedUser)
         .then(({ user: syncedUser }) => {
           setAuthUser((curr) => {
@@ -372,6 +384,13 @@ function SchoolAppContent() {
     setMobileMenuOpen(false);
     setReceiptTarget(null);
     setReportTarget(null);
+    setAiReportTarget(null);
+
+    void fetch('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: normalizedEmail, portal: 'portal' }),
+    }).catch(() => undefined);
 
     if (error) {
       notify('error', `Signed in locally, but Supabase save failed: ${error}`);
@@ -395,6 +414,8 @@ function SchoolAppContent() {
     setSelectedStudentId(null);
     setReceiptTarget(null);
     setReportTarget(null);
+    setAiReportTarget(null);
+    void fetch('/api/auth/session', { method: 'DELETE' }).catch(() => undefined);
     try {
       window.localStorage.removeItem(AUTH_STORAGE_KEY);
       window.localStorage.removeItem(LEGACY_PENDING_SETUP_STORAGE_KEY);
@@ -631,7 +652,12 @@ function SchoolAppContent() {
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{t.nav[item.id]}</span>
+              <span className="truncate">{t.nav[item.id]}</span>
+              {item.id === 'ai_assistant' && (
+                <span className="ml-auto rounded-md bg-emerald-400/20 border border-emerald-300/35 px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase text-emerald-100">
+                  NEW
+                </span>
+              )}
             </button>
           );
         })}
@@ -679,7 +705,7 @@ function SchoolAppContent() {
     </div>
   );
 
-  const hasPrintableModalOpen = Boolean(receiptTarget || reportTarget);
+  const hasPrintableModalOpen = Boolean(receiptTarget || reportTarget || aiReportTarget);
 
   return (
     <div dir={lang === 'ur' ? 'rtl' : 'ltr'} className="min-h-screen bg-[#F4F6F9] text-slate-900">
@@ -1228,6 +1254,28 @@ function SchoolAppContent() {
                   />
                 )}
 
+                {effectiveSection === 'ai_assistant' && (
+                  <AIAssistantView
+                    key={`${authUser.email}::${state.settings.schoolName}`}
+                    state={state}
+                    userRole={userRole}
+                    userName={authUser.name}
+                    userEmail={authUser.email}
+                    portalMode="portal"
+                    totalStudents={metrics.totalStudents}
+                    totalTeachers={metrics.totalTeachers}
+                    attendanceRate={metrics.attendanceRate}
+                    todaysPresentStudents={metrics.todaysPresentStudents}
+                    todaysAbsentStudents={metrics.todaysAbsentStudents}
+                    collectedFees={metrics.collectedFees}
+                    pendingFees={metrics.pendingFees}
+                    overdueFees={metrics.overdueFees}
+                    onOpenReport={(rep) => setAiReportTarget(rep)}
+                    onUpdateSettings={updateSettings}
+                    onNotify={notify}
+                  />
+                )}
+
                 {effectiveSection === 'reports' && (
                   <ReportsView
                     students={state.students}
@@ -1277,6 +1325,14 @@ function SchoolAppContent() {
           totalInClass={reportTarget.totalInClass}
           settings={state.settings}
           onClose={() => setReportTarget(null)}
+        />
+      )}
+
+      {aiReportTarget && (
+        <AIReportModal
+          report={aiReportTarget}
+          settings={state.settings}
+          onClose={() => setAiReportTarget(null)}
         />
       )}
 

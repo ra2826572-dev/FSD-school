@@ -13,6 +13,7 @@ export type NavSection =
   | 'timetable'
   | 'library'
   | 'notifications'
+  | 'ai_assistant'
   | 'reports'
   | 'settings';
 
@@ -245,6 +246,13 @@ export interface LibraryBook {
   issueDetails?: BookIssueDetails;
 }
 
+export interface SchoolAIConfig {
+  assistantName?: string;
+  preferredLanguage?: 'auto' | 'en' | 'ur' | 'roman';
+  responseTone?: 'professional' | 'friendly' | 'concise';
+  schoolGuidelines?: string;
+}
+
 export interface SchoolSettings {
   schoolName: string;
   schoolLogoUrl?: string;
@@ -256,6 +264,7 @@ export interface SchoolSettings {
   address: string;
   attendanceThreshold: number;
   currencySymbol: string;
+  aiConfig?: SchoolAIConfig;
 }
 
 export interface SchoolState {

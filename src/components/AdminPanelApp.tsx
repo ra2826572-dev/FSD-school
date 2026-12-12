@@ -8,6 +8,7 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Bot,
   CalendarCheck2,
   CalendarDays,
   CheckCircle2,
@@ -45,6 +46,7 @@ import {
 import { TRANSLATIONS } from '../data/i18n';
 import { formatPKR, validateEmail } from '../data/initialSchoolData';
 import { useSchoolStore } from '../hooks/useSchoolStore';
+import type { AIReportPayload } from '../lib/aiSchoolEngine';
 import {
   type AdminSession,
   clearAdminCredential,
@@ -69,6 +71,8 @@ import type {
 } from '../types/school';
 import { AttendanceView, ExamsView, TimetableView } from './AcademicsViews';
 import { AdminPayrollView } from './AdminPayrollView';
+import { AIAssistantView } from './AIAssistantView';
+import { AIReportModal } from './AIReportModal';
 import { ConfirmDialog, PageSkeleton } from './ConfirmDialog';
 import { DashboardView } from './DashboardView';
 import {
@@ -113,6 +117,7 @@ type AdminNavSection =
   | 'timetable'
   | 'library'
   | 'notifications'
+  | 'ai_assistant'
   | 'reports'
   | 'settings';
 
@@ -133,6 +138,7 @@ const ADMIN_NAV_ITEMS: Array<{
   { id: 'timetable', label: 'Timetable', icon: CalendarDays },
   { id: 'library', label: 'Library', icon: BookOpen },
   { id: 'notifications', label: 'Notices & Alerts', icon: MessageSquare },
+  { id: 'ai_assistant', label: 'AI Assistant', icon: Bot },
   { id: 'reports', label: 'Reports & Exports', icon: BarChart3 },
   { id: 'settings', label: 'School Settings', icon: Settings },
 ];
@@ -185,6 +191,7 @@ function AdminPanelContent() {
 
   // Printable modals
   const [receiptTarget, setReceiptTarget] = useState<FeeTransaction | null>(null);
+  const [aiReportTarget, setAiReportTarget] = useState<AIReportPayload | null>(null);
   const [reportTarget, setReportTarget] = useState<{
     markRecord: ExamMarkRecord;
     exam: ExamSchedule;
@@ -306,6 +313,11 @@ function AdminPanelContent() {
     setNextAdminEmail('');
     refreshStore();
     void loadPortalUsers();
+    void fetch('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: adminSession.email, portal: 'admn' }),
+    }).catch(() => undefined);
   }, [adminSession, loadPortalUsers, refreshStore]);
 
   const handleToggleLanguage = () => {
@@ -487,7 +499,9 @@ function AdminPanelContent() {
     setAuthError('');
     setMobileMenuOpen(false);
     setNotificationsOpen(false);
+    setAiReportTarget(null);
     setActiveSection('dashboard');
+    void fetch('/api/auth/session', { method: 'DELETE' }).catch(() => undefined);
     notify('info', 'Admin Panel locked.');
   };
 
@@ -1106,7 +1120,12 @@ function AdminPanelContent() {
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{item.label}</span>
+              <span className="truncate">{item.label}</span>
+              {item.id === 'ai_assistant' && (
+                <span className="ml-auto rounded-md bg-emerald-400/20 border border-emerald-300/35 px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase text-emerald-100">
+                  NEW
+                </span>
+              )}
             </button>
           );
         })}
@@ -1138,7 +1157,7 @@ function AdminPanelContent() {
     </div>
   );
 
-  const hasPrintableModalOpen = Boolean(receiptTarget || reportTarget);
+  const hasPrintableModalOpen = Boolean(receiptTarget || reportTarget || aiReportTarget);
 
   return (
     <div dir={lang === 'ur' ? 'rtl' : 'ltr'} className="min-h-screen bg-[#F4F6F9] text-slate-900">
@@ -2102,6 +2121,28 @@ function AdminPanelContent() {
                   />
                 )}
 
+                {activeSection === 'ai_assistant' && (
+                  <AIAssistantView
+                    key={`${adminSession.email}::${state.settings.schoolName}`}
+                    state={state}
+                    userRole="admin"
+                    userName={adminSession.name}
+                    userEmail={adminSession.email}
+                    portalMode="admn"
+                    totalStudents={metrics.totalStudents}
+                    totalTeachers={metrics.totalTeachers}
+                    attendanceRate={metrics.attendanceRate}
+                    todaysPresentStudents={metrics.todaysPresentStudents}
+                    todaysAbsentStudents={metrics.todaysAbsentStudents}
+                    collectedFees={metrics.collectedFees}
+                    pendingFees={metrics.pendingFees}
+                    overdueFees={metrics.overdueFees}
+                    onOpenReport={(rep) => setAiReportTarget(rep)}
+                    onUpdateSettings={updateSettings}
+                    onNotify={notify}
+                  />
+                )}
+
                 {activeSection === 'reports' && (
                   <ReportsView
                     students={state.students}
@@ -2354,6 +2395,14 @@ function AdminPanelContent() {
           totalInClass={reportTarget.totalInClass}
           settings={state.settings}
           onClose={() => setReportTarget(null)}
+        />
+      )}
+
+      {aiReportTarget && (
+        <AIReportModal
+          report={aiReportTarget}
+          settings={state.settings}
+          onClose={() => setAiReportTarget(null)}
         />
       )}
 
