@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import Script from 'next/script';
 import type { ReactNode } from 'react';
 import { PWASupport } from '../components/PWASupport';
 import './globals.css';
@@ -66,6 +67,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       className={`${plusJakartaSans.variable} ${dmSans.variable} ${jetBrainsMono.variable}`}
     >
       <body className="bg-[#F4F6F9] text-slate-900 antialiased selection:bg-[#1456A0]/15 selection:text-[#083463]">
+        <Script src="/chunk-guard.js" strategy="beforeInteractive" />
         {children}
         <PWASupport />
       </body>

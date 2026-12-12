@@ -7,6 +7,7 @@ import {
   Banknote,
   BarChart3,
   BookOpen,
+  Bot,
   Calendar,
   CalendarCheck2,
   ClipboardList,
@@ -371,6 +372,15 @@ export function DashboardView({
                 Clear Dashboard
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => onNavigate('ai_assistant')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white text-[#083463] hover:bg-blue-50 px-3 py-2 text-xs font-semibold shadow-xs transition-colors whitespace-nowrap"
+            >
+              <Bot className="w-3.5 h-3.5" aria-hidden="true" />
+              AI Assistant
+            </button>
 
             {onRefresh && (
               <button

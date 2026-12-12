@@ -1329,6 +1329,19 @@ function AdminPanelContent() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSelectSection('ai_assistant')}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  activeSection === 'ai_assistant'
+                    ? 'border-[#083463] bg-[#083463] text-white'
+                    : 'border-[#BFD9FA] bg-[#EAF3FF] hover:bg-[#D7E9FF] text-[#083463]'
+                }`}
+              >
+                <Bot className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">AI Assistant</span>
+              </button>
+
               <PWAInstallButton variant="header" />
 
               <button
@@ -1482,6 +1495,14 @@ function AdminPanelContent() {
                         >
                           <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
                           Users &amp; Security
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSection('ai_assistant')}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#BFD9FA] bg-[#EAF3FF] hover:bg-[#D7E9FF] px-3.5 py-2 text-xs font-semibold text-[#083463] whitespace-nowrap shrink-0"
+                        >
+                          <Bot className="w-3.5 h-3.5" aria-hidden="true" />
+                          AI Assistant
                         </button>
                         <button
                           type="button"
