@@ -28,15 +28,30 @@ export function PWASupport() {
         .catch(() => undefined);
     }
 
+    let inIframe = false;
+    try {
+      inIframe = window.self !== window.top;
+    } catch {
+      inIframe = true;
+    }
+
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker
-        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
-        .then((registration) => {
-          void registration.update().catch(() => undefined);
-        })
-        .catch(() => {
-          // Non-fatal if preview environment restricts SW registration
-        });
+      if (inIframe) {
+        // Keep preview iframes free of service-worker cache interception across restarts
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((reg) => reg.unregister())))
+          .catch(() => undefined);
+      } else {
+        navigator.serviceWorker
+          .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+          .then((registration) => {
+            void registration.update().catch(() => undefined);
+          })
+          .catch(() => {
+            // Non-fatal if browser restricts SW registration
+          });
+      }
     }
 
     return () => {

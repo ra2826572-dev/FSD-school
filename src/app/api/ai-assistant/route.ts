@@ -380,6 +380,7 @@ function buildSystemInstruction(scope: AuthorizedSchoolScope): string {
 }
 
 export async function POST(request: Request) {
+  let activeScope: AuthorizedSchoolScope | null = null;
   try {
     if (!process.env.GEMINI_API_KEY) {
       return NextResponse.json(
@@ -417,12 +418,12 @@ export async function POST(request: Request) {
       };
     };
 
-    // Server-side authorization & multi-school record scoping
     const scope = await resolveAuthorizedSchoolScope({
       verifiedEmail: session.email,
       portal: session.portal,
       workspaceSnapshot: body.workspaceSnapshot,
     });
+    activeScope = scope;
 
     // Optional fast path: Direct structured report generation from Report Generator panel
     if (body.directReport) {
@@ -466,15 +467,39 @@ export async function POST(request: Request) {
     const systemInstruction = buildSystemInstruction(scope);
     let generatedReport: AIReportPayload | undefined;
 
-    let response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
-      },
-    });
+    let activeModel = 'gemini-3.5-flash-lite';
+    const generateWithModel = async (modelName: string) =>
+      ai.models.generateContent({
+        model: modelName,
+        contents,
+        config: {
+          systemInstruction,
+          ...(modelName === 'gemini-4-hydrogen'
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+          tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+        },
+      });
+
+    let response;
+    try {
+      response = await generateWithModel(activeModel);
+    } catch (primaryErr: unknown) {
+      const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      const lowerMsg = msg.toLowerCase();
+      if (
+        lowerMsg.includes('429') ||
+        lowerMsg.includes('resource_exhausted') ||
+        lowerMsg.includes('quota') ||
+        lowerMsg.includes('404') ||
+        lowerMsg.includes('not found')
+      ) {
+        activeModel = 'gemini-4-hydrogen';
+        response = await generateWithModel(activeModel);
+      } else {
+        throw primaryErr;
+      }
+    }
 
     // Multi-turn Gemini function-calling execution loop (max 5 tool rounds)
     for (let round = 0; round < 5; round++) {
@@ -512,15 +537,7 @@ export async function POST(request: Request) {
         parts: functionResponseParts,
       });
 
-      response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
-        },
-      });
+      response = await generateWithModel(activeModel);
     }
 
     const replyText = response.text?.trim();
@@ -556,7 +573,43 @@ export async function POST(request: Request) {
     if (lower.includes('api_key_invalid') || lower.includes('permission_denied')) {
       status = 403;
       message = 'Gemini API key error. Please verify your API key in Settings > Secrets.';
-    } else if (lower.includes('resource_exhausted') || lower.includes('429')) {
+    } else if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
+      if (activeScope) {
+        const stCount = activeScope.state.students.length;
+        const tchCount = activeScope.state.teachers.length;
+        const schoolTitle = activeScope.state.settings.schoolName;
+        const assistantName =
+          activeScope.state.settings.aiConfig?.assistantName?.trim() || `${schoolTitle} AI`;
+        const totalColl = activeScope.state.feeTransactions.reduce(
+          (sum, tx) => sum + (tx.paidAmount || 0),
+          0
+        );
+        const totalPend = activeScope.state.feeTransactions.reduce(
+          (sum, tx) => sum + Math.max(0, tx.amount - (tx.discount || 0) - (tx.paidAmount || 0)),
+          0
+        );
+
+        const lines = [
+          `**${schoolTitle} — Verified Records Summary**`,
+          '',
+          `* **Students:** ${stCount}`,
+          `* **Teachers:** ${tchCount}`,
+        ];
+        if (activeScope.verifiedRole === 'admin') {
+          lines.push(`* **Fee Collected:** Rs ${totalColl.toLocaleString()}`);
+          lines.push(`* **Pending Fees:** Rs ${totalPend.toLocaleString()}`);
+        }
+        lines.push('', '*(Note: High AI traffic reached temporarily; showing direct verified database figures.)*');
+
+        return NextResponse.json({
+          reply: lines.join('\n'),
+          assistantName,
+          schoolName: schoolTitle,
+          verifiedRole: activeScope.verifiedRole,
+          dataSource: activeScope.dataSource,
+        });
+      }
+
       status = 429;
       message = 'AI request limit reached temporarily. Please wait a moment and try again.';
     }
