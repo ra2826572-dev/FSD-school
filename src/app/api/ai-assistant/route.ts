@@ -32,14 +32,162 @@ interface ChatMessageInput {
   text: string;
 }
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+function resolveServerGeminiApiKey(): string {
+  return (
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+    ''
+  ).trim();
+}
+
+function buildVerifiedDatabaseFallbackReply(
+  scope: AuthorizedSchoolScope,
+  userPrompt: string
+): { reply: string; report?: AIReportPayload } {
+  const q = userPrompt.toLowerCase();
+  const schoolName = scope.state.settings.schoolName || 'School';
+  const lines: string[] = [`**${schoolName} — Verified Records Answer**`, ''];
+  let report: AIReportPayload | undefined;
+
+  if (/\breport\b|\bpdf\b|\bsummary\b/.test(q)) {
+    const type: AIReportType = /\bfee|challan|collect/.test(q)
+      ? 'fee_collection'
+      : /\bexam|result|mark/.test(q)
+      ? 'exam_performance'
+      : /\bteacher.*attend/.test(q)
+      ? 'teacher_attendance'
+      : /\battend/.test(q)
+      ? 'student_attendance'
+      : /\bmonth/.test(q)
+      ? 'monthly_school'
+      : /\bweek/.test(q)
+      ? 'weekly_school'
+      : 'daily_school';
+    const repRes = buildStructuredReport(scope, { reportType: type });
+    if (repRes.authorized === false) {
+      return { reply: repRes.message };
+    }
+    report = repRes.report;
+    lines.push(`Generated **${repRes.report.title}** from verified ${schoolName} records. Click **Download PDF** below to print or save.`);
+    return { reply: lines.join('\n'), report };
+  }
+
+  const matchedAnyDomain =
+    /\bstudent|roll|admission|class|grade|kitne bach/.test(q) ||
+    /\bteacher|faculty|staff|salary|payroll/.test(q) ||
+    /\battend|present|absent|haazri|hazri/.test(q) ||
+    /\bfee|fees|challan|pending|overdue|dues|income|collection|paisa/.test(q) ||
+    /\bexam|marks|result|grade|top|fail|pass/.test(q) ||
+    /\btimetable|schedule|period|notice|announce|info|school/.test(q) ||
+    /\badvise|advisor|insight|suggest|improve/.test(q);
+
+  if (/\bfee|fees|challan|pending|overdue|dues|income|collection|paisa/.test(q)) {
+    const fees = queryFeesFinanceIntelligence(scope, {});
+    if (!fees.authorized) {
+      lines.push(fees.message || 'Fee records are restricted for your role.');
+    } else if (fees.totalsPKR) {
+      lines.push(
+        `* **Total Billed:** Rs ${fees.totalsPKR.totalBilled.toLocaleString()}`,
+        `* **Total Collected:** Rs ${fees.totalsPKR.totalCollected.toLocaleString()} (${fees.totalsPKR.collectionRatePct}%)`,
+        `* **Pending Fees:** Rs ${fees.totalsPKR.totalPending.toLocaleString()}`,
+        `* **Overdue Fees:** Rs ${fees.totalsPKR.totalOverdue.toLocaleString()}`,
+        `* **Today's Collection (${fees.dailyCollectionPKR?.date || ''}):** Rs ${(fees.dailyCollectionPKR?.collected || 0).toLocaleString()}`
+      );
+      if (fees.studentWisePending && fees.studentWisePending.length > 0) {
+        lines.push('', '**Top Pending Fee Accounts:**');
+        for (const item of fees.studentWisePending.slice(0, 8)) {
+          lines.push(
+            `- ${item.studentName} (${item.gradeSection}): Rs ${item.pendingBalancePKR.toLocaleString()} [${item.statuses}]`
+          );
+        }
+      }
+    }
+  } else if (/\battend|present|absent|haazri|hazri/.test(q)) {
+    const att = queryAttendanceIntelligence(scope, {});
+    const day = att.studentAttendanceOnDate;
+    lines.push(
+      `* **Date (${att.date}):** ${day.presentCount} Present, ${day.absentCount} Absent, ${day.leaveCount} Leave (${day.attendanceRatePct}% rate)`,
+      `* **Monthly Attendance (${att.monthlyStudentAttendance.month}):** ${att.monthlyStudentAttendance.monthlyAttendancePct}% across ${att.monthlyStudentAttendance.sessionsCount} sessions`
+    );
+    if (day.absentStudents.length > 0) {
+      lines.push('', '**Absent Today:**');
+      for (const s of day.absentStudents.slice(0, 10)) {
+        lines.push(`- ${s.name} (${s.rollNo}, ${s.className})`);
+      }
+    }
+  } else if (/\bteacher|faculty|staff|salary|payroll/.test(q)) {
+    const tch = queryTeacherIntelligence(scope, {});
+    if (!tch.authorized) {
+      lines.push(tch.message || 'Teacher records are restricted for your role.');
+    } else {
+      lines.push(
+        `* **Total Teachers:** ${tch.totalTeachers} (${tch.activeTeachers} Active, ${tch.onLeaveTeachers} On Leave)`,
+        `* **Today's Faculty Attendance:** ${tch.todayTeacherAttendance?.present ?? 0} Present, ${tch.todayTeacherAttendance?.absent ?? 0} Absent, ${tch.todayTeacherAttendance?.late ?? 0} Late`
+      );
+      if (tch.salarySummary && 'totalMonthlyBaseSalaryPKR' in tch.salarySummary) {
+        lines.push(
+          `* **Monthly Base Payroll:** Rs ${(tch.salarySummary.totalMonthlyBaseSalaryPKR || 0).toLocaleString()}`,
+          `* **Paid Payroll:** Rs ${(tch.salarySummary.paidPayrollPKR || 0).toLocaleString()} | **Pending:** Rs ${(tch.salarySummary.pendingPayrollPKR || 0).toLocaleString()}`
+        );
+      }
+    }
+  } else if (/\bexam|marks|result|top|fail|pass/.test(q)) {
+    const ex = queryExamIntelligence(scope, {});
+    lines.push(
+      `* **Scheduled Exams:** ${ex.scheduledExams.length}`,
+      `* **Evaluated Entries:** ${ex.summary.totalResultEntries} | **Pass Rate:** ${ex.summary.passPercentage}% | **Avg:** ${ex.summary.overallAveragePct}%`
+    );
+    if (ex.topStudents.length > 0) {
+      lines.push('', '**Top Students:**');
+      for (const s of ex.topStudents.slice(0, 5)) {
+        lines.push(`- #${s.rank} ${s.studentName} (${s.grade}): ${s.percentage}% (${s.gradeLetter})`);
+      }
+    }
+  } else if (/\btimetable|schedule|period|notice|announce|info|school/.test(q)) {
+    const tt = queryTimetableAndSchoolInfo(scope, {});
+    lines.push(
+      `* **Principal:** ${tt.schoolInformation.principalName} | **Academic Year:** ${tt.schoolInformation.academicYear}`,
+      `* **Today (${tt.todayWeekday}):** ${tt.timetableSlots.length} scheduled periods`,
+      `* **Upcoming Exams:** ${tt.upcomingExams.length} | **Announcements:** ${tt.recentAnnouncements.length}`
+    );
+    if (tt.timetableSlots.length > 0) {
+      lines.push('', '**Today Timetable Sample:**');
+      for (const slot of tt.timetableSlots.slice(0, 8)) {
+        lines.push(`- ${slot.time} | ${slot.gradeSection} | ${slot.subject} (${slot.teacher})`);
+      }
+    }
+  } else if (/\badvise|advisor|insight|suggest|improve/.test(q)) {
+    const adv = querySchoolAdvisorInsights(scope, 'all');
+    for (const ins of adv.insights) {
+      lines.push(`* **[${ins.area}]** ${ins.observation} — *${ins.recommendation}*`);
+    }
+  } else {
+    const stu = queryStudentIntelligence(scope, { includeList: true });
+    const att = queryAttendanceIntelligence(scope, {});
+    lines.push(
+      `* **Total Students:** ${stu.totalStudentsInSchool} (${stu.statusBreakdown.active} Active)`,
+      `* **Today's Student Attendance (${att.date}):** ${att.studentAttendanceOnDate.presentCount} Present / ${att.studentAttendanceOnDate.absentCount} Absent (${att.studentAttendanceOnDate.attendanceRatePct}%)`
+    );
+    if (scope.verifiedRole === 'admin') {
+      const tch = queryTeacherIntelligence(scope, { includeSalaries: false });
+      const fees = queryFeesFinanceIntelligence(scope, {});
+      if (tch.authorized) {
+        lines.push(`* **Teachers:** ${tch.totalTeachers} (${tch.activeTeachers} Active)`);
+      }
+      if (fees.authorized && fees.totalsPKR) {
+        lines.push(
+          `* **Fee Collected:** Rs ${fees.totalsPKR.totalCollected.toLocaleString()} | **Outstanding:** Rs ${fees.totalsPKR.totalOutstanding.toLocaleString()}`
+        );
+      }
+    }
+    if (!matchedAnyDomain && stu.students.length > 0) {
+      lines.push('', `Showing live verified overview for ${schoolName}. Ask about students, attendance, fees, teachers, exams, timetable, or PDF reports.`);
+    }
+  }
+
+  return { reply: lines.join('\n'), report };
+}
 
 const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
@@ -381,17 +529,8 @@ function buildSystemInstruction(scope: AuthorizedSchoolScope): string {
 
 export async function POST(request: Request) {
   let activeScope: AuthorizedSchoolScope | null = null;
+  let lastUserMessageText = '';
   try {
-    if (!process.env.GEMINI_API_KEY) {
-      return NextResponse.json(
-        {
-          error:
-            'Gemini API key is not configured on the server. Please check Settings > Secrets.',
-        },
-        { status: 500 }
-      );
-    }
-
     // Verify signed portal session via Bearer token (works reliably inside iframes) or HttpOnly cookie
     const authHeader = request.headers.get('authorization') || '';
     const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
@@ -459,10 +598,36 @@ export async function POST(request: Request) {
     }
 
     const recentMessages = messages.slice(-14);
+    lastUserMessageText = recentMessages[recentMessages.length - 1]?.text || '';
     const contents: Content[] = recentMessages.map((msg) => ({
       role: msg.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: msg.text.trim() }],
     }));
+
+    const apiKey = resolveServerGeminiApiKey();
+    if (!apiKey) {
+      const assistantName =
+        scope.state.settings.aiConfig?.assistantName?.trim() ||
+        `${scope.state.settings.schoolName} AI`;
+      const fallback = buildVerifiedDatabaseFallbackReply(scope, lastUserMessageText);
+      return NextResponse.json({
+        reply: `${fallback.reply}\n\n*(Note: Server \`GEMINI_API_KEY\` is not set in Settings > Secrets yet, so this answer was generated directly from your verified school database.)*`,
+        report: fallback.report,
+        assistantName,
+        schoolName: scope.state.settings.schoolName,
+        verifiedRole: scope.verifiedRole,
+        dataSource: scope.dataSource,
+      });
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
 
     const systemInstruction = buildSystemInstruction(scope);
     let generatedReport: AIReportPayload | undefined;
@@ -570,48 +735,42 @@ export async function POST(request: Request) {
     let status = 500;
     let message = rawMessage;
 
-    if (lower.includes('api_key_invalid') || lower.includes('permission_denied')) {
-      status = 403;
-      message = 'Gemini API key error. Please verify your API key in Settings > Secrets.';
-    } else if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
+    if (
+      lower.includes('api_key_invalid') ||
+      lower.includes('permission_denied') ||
+      lower.includes('api key not valid') ||
+      lower.includes('resource_exhausted') ||
+      lower.includes('429') ||
+      lower.includes('quota')
+    ) {
       if (activeScope) {
-        const stCount = activeScope.state.students.length;
-        const tchCount = activeScope.state.teachers.length;
-        const schoolTitle = activeScope.state.settings.schoolName;
         const assistantName =
-          activeScope.state.settings.aiConfig?.assistantName?.trim() || `${schoolTitle} AI`;
-        const totalColl = activeScope.state.feeTransactions.reduce(
-          (sum, tx) => sum + (tx.paidAmount || 0),
-          0
-        );
-        const totalPend = activeScope.state.feeTransactions.reduce(
-          (sum, tx) => sum + Math.max(0, tx.amount - (tx.discount || 0) - (tx.paidAmount || 0)),
-          0
-        );
-
-        const lines = [
-          `**${schoolTitle} — Verified Records Summary**`,
-          '',
-          `* **Students:** ${stCount}`,
-          `* **Teachers:** ${tchCount}`,
-        ];
-        if (activeScope.verifiedRole === 'admin') {
-          lines.push(`* **Fee Collected:** Rs ${totalColl.toLocaleString()}`);
-          lines.push(`* **Pending Fees:** Rs ${totalPend.toLocaleString()}`);
-        }
-        lines.push('', '*(Note: High AI traffic reached temporarily; showing direct verified database figures.)*');
-
+          activeScope.state.settings.aiConfig?.assistantName?.trim() ||
+          `${activeScope.state.settings.schoolName} AI`;
+        const fallback = buildVerifiedDatabaseFallbackReply(activeScope, lastUserMessageText);
+        const keyNote =
+          lower.includes('api_key_invalid') ||
+          lower.includes('permission_denied') ||
+          lower.includes('api key not valid')
+            ? 'Gemini API key rejected — please verify `GEMINI_API_KEY` in Settings > Secrets. Showing direct verified school database figures.'
+            : 'High AI traffic reached temporarily; showing direct verified school database figures.';
         return NextResponse.json({
-          reply: lines.join('\n'),
+          reply: `${fallback.reply}\n\n*(Note: ${keyNote})*`,
+          report: fallback.report,
           assistantName,
-          schoolName: schoolTitle,
+          schoolName: activeScope.state.settings.schoolName,
           verifiedRole: activeScope.verifiedRole,
           dataSource: activeScope.dataSource,
         });
       }
 
-      status = 429;
-      message = 'AI request limit reached temporarily. Please wait a moment and try again.';
+      if (lower.includes('api_key_invalid') || lower.includes('permission_denied')) {
+        status = 403;
+        message = 'Gemini API key error. Please verify your API key in Settings > Secrets.';
+      } else {
+        status = 429;
+        message = 'AI request limit reached temporarily. Please wait a moment and try again.';
+      }
     }
 
     return NextResponse.json({ error: message }, { status });

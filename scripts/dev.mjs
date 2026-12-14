@@ -1,5 +1,4 @@
 import { spawn, execSync } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 
 const rawArgs = process.argv.slice(2);
@@ -35,23 +34,14 @@ for (let i = 0; i < rawArgs.length; i += 1) {
   }
 }
 
-// Forcefully free port 3000 / requested port
+// Forcefully free port 3000 / requested port without external npx downloads
 try {
-  execSync(`fuser -k ${port}/tcp 2>/dev/null || true`, { stdio: 'ignore' });
-  execSync(`npx kill-port ${port} 2>/dev/null || true`, { stdio: 'ignore' });
+  execSync(`fuser -k ${port}/tcp 2>/dev/null || true`, { stdio: 'ignore', timeout: 2000 });
 } catch {
   // Ignore
 }
 
-// Wait a moment for port release
-Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
-
-// Remove stale Turbopack dev cache so client chunks never mismatch across restarts/builds
-try {
-  fs.rmSync(path.resolve(process.cwd(), '.next', 'dev'), { recursive: true, force: true });
-} catch {
-  // Ignore cleanup errors
-}
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
 
 const nextBin = path.resolve(process.cwd(), 'node_modules', '.bin', 'next');
 const child = spawn(nextBin, ['dev', '-p', port, '-H', hostname, ...passthroughArgs], {

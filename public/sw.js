@@ -1,4 +1,4 @@
-const CACHE_NAME = 'school-portal-pwa-v4';
+const CACHE_NAME = 'school-portal-pwa-v5';
 const STATIC_ASSET_URLS = [
   '/manifest.webmanifest',
   '/pwa-192x192.png',

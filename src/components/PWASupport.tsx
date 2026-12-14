@@ -21,7 +21,7 @@ export function PWASupport() {
         .then((keys) =>
           Promise.all(
             keys
-              .filter((key) => key !== 'school-portal-pwa-v4')
+              .filter((key) => key !== 'school-portal-pwa-v5')
               .map((key) => globalThis.caches.delete(key))
           )
         )
