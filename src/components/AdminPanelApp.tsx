@@ -9,9 +9,7 @@ import {
   Bell,
   BookOpen,
   Bot,
-  CalendarCheck2,
   CalendarDays,
-  CheckCircle2,
   ClipboardList,
   CloudUpload,
   Database,
@@ -69,7 +67,7 @@ import type {
   StudentRecord,
   UserRole,
 } from '../types/school';
-import { AttendanceView, ExamsView, TimetableView } from './AcademicsViews';
+import { ExamsView, TimetableView } from './AcademicsViews';
 import { AdminPayrollView } from './AdminPayrollView';
 import { AIAssistantView } from './AIAssistantView';
 import { AIReportModal } from './AIReportModal';
@@ -88,7 +86,6 @@ import { PortalErrorBoundary } from './PortalErrorBoundary';
 import { PWAInstallButton } from './PWAInstallButton';
 import { RegisterSchoolPage } from './RegisterSchoolPage';
 import { StudentProfileView } from './StudentProfileView';
-import { TeacherAttendanceView } from './TeacherAttendanceView';
 import { ToastContainer, type ToastItem } from './Toast';
 
 const LANG_STORAGE_KEY = 'fsd_lang_pref_v1';
@@ -109,8 +106,6 @@ type AdminNavSection =
   | 'students'
   | 'student_profile'
   | 'teachers'
-  | 'teacher_attendance'
-  | 'attendance'
   | 'fees'
   | 'payroll'
   | 'exams'
@@ -130,8 +125,6 @@ const ADMIN_NAV_ITEMS: Array<{
   { id: 'portal_users', label: 'Users & Security', icon: UserCog },
   { id: 'students', label: 'Students', icon: Users },
   { id: 'teachers', label: 'Faculty', icon: UserCheck },
-  { id: 'teacher_attendance', label: 'Teacher Attendance', icon: CalendarCheck2 },
-  { id: 'attendance', label: 'Student Attendance', icon: CheckCircle2 },
   { id: 'fees', label: 'Fee Management', icon: Banknote },
   { id: 'payroll', label: 'Faculty Payroll', icon: Wallet },
   { id: 'exams', label: 'Exams & Results', icon: ClipboardList },
@@ -269,17 +262,10 @@ function AdminPanelContent() {
     toggleStudentDocument,
     addTeacher,
     deleteTeacher,
-    upsertTeacherAttendance,
-    deleteTeacherAttendance,
     addTeacherSalary,
     updateTeacherSalary,
     deleteTeacherSalary,
     markTeacherSalaryPaid,
-    addSchoolClass,
-    saveStudentAttendanceSession,
-    updateStudentAttendanceRecord,
-    addClassAttendance,
-    updateClassAttendance,
     recordFeePayment,
     addFeeTransaction,
     addExam,
@@ -653,12 +639,16 @@ function AdminPanelContent() {
   };
 
   const handleSelectSection = (section: AdminNavSection) => {
+    const safeSection: AdminNavSection =
+      ADMIN_NAV_ITEMS.some((n) => n.id === section) || section === 'student_profile'
+        ? section
+        : 'dashboard';
     setMobileMenuOpen(false);
     setNotificationsOpen(false);
     setShowSchoolSetup(false);
     setIsLoadingView(true);
-    setActiveSection(section);
-    if (section !== 'student_profile') {
+    setActiveSection(safeSection);
+    if (safeSection !== 'student_profile') {
       setSelectedStudentId(null);
     }
     window.setTimeout(() => setIsLoadingView(false), 110);
@@ -1541,6 +1531,7 @@ function AdminPanelContent() {
                       announcements={state.announcements}
                       exams={state.exams}
                       onNavigate={(sec) => handleSelectSection(sec as AdminNavSection)}
+                      hideAttendanceNavigation
                       onAddAnnouncement={addAnnouncement}
                       onRefresh={refreshStore}
                       onLoadDemoData={loadDemoData}
@@ -2025,42 +2016,6 @@ function AdminPanelContent() {
                     userRole="admin"
                     onAddTeacher={addTeacher}
                     onDeleteTeacher={deleteTeacher}
-                    onNotify={notify}
-                  />
-                )}
-
-                {activeSection === 'teacher_attendance' && (
-                  <TeacherAttendanceView
-                    teachers={state.teachers}
-                    teacherAttendance={state.teacherAttendance}
-                    schoolName={state.settings.schoolName}
-                    userRole="admin"
-                    onUpsertTeacherAttendance={upsertTeacherAttendance}
-                    onDeleteTeacherAttendance={deleteTeacherAttendance}
-                    onNotify={notify}
-                    hideQuickStatusButtons
-                  />
-                )}
-
-                {activeSection === 'attendance' && (
-                  <AttendanceView
-                    students={state.students}
-                    classes={state.classes}
-                    attendanceSessions={state.attendanceSessions}
-                    attendanceRecords={state.attendanceRecords}
-                    classAttendance={state.classAttendance}
-                    attendanceHistory30d={state.attendanceHistory30d}
-                    attendanceRate={metrics.attendanceRate}
-                    monthlyAttendanceBars={metrics.monthlyAttendanceBars}
-                    schoolName={state.settings.schoolName}
-                    userRole="admin"
-                    userName={adminSession.name}
-                    linkedStudentId={state.students[0]?.id}
-                    onAddSchoolClass={addSchoolClass}
-                    onSaveAttendanceSession={saveStudentAttendanceSession}
-                    onUpdateAttendanceRecord={updateStudentAttendanceRecord}
-                    onAddClassAttendance={addClassAttendance}
-                    onUpdateClassAttendance={updateClassAttendance}
                     onNotify={notify}
                   />
                 )}

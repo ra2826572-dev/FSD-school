@@ -87,6 +87,7 @@ interface DashboardViewProps {
   onLoadDemoData?: () => void;
   onClearAllData?: () => void;
   onNotify: (type: 'success' | 'error' | 'info', message: string) => void;
+  hideAttendanceNavigation?: boolean;
 }
 
 const ANNOUNCEMENT_DOT_COLORS = [
@@ -127,6 +128,7 @@ export function DashboardView({
   onLoadDemoData,
   onClearAllData,
   onNotify,
+  hideAttendanceNavigation = false,
 }: DashboardViewProps) {
   const t = TRANSLATIONS[lang];
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
@@ -285,7 +287,12 @@ export function DashboardView({
   ];
 
   const visibleQuickActions = quickActions
-    .filter((item) => item.roles.includes(userRole))
+    .filter(
+      (item) =>
+        item.roles.includes(userRole) &&
+        (!hideAttendanceNavigation ||
+          (item.section !== 'attendance' && item.section !== 'teacher_attendance'))
+    )
     .slice(0, 6);
 
   return (
@@ -519,16 +526,18 @@ export function DashboardView({
               )}
             </div>
           </div>
-          <div className="flex justify-end border-t border-slate-100 pt-2">
-            <button
-              type="button"
-              onClick={() => onNavigate('attendance')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D3EC2] hover:text-[#4F2896] hover:underline whitespace-nowrap"
-            >
-              <span>View Details</span>
-              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
+          {!hideAttendanceNavigation && (
+            <div className="flex justify-end border-t border-slate-100 pt-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('attendance')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D3EC2] hover:text-[#4F2896] hover:underline whitespace-nowrap"
+              >
+                <span>View Details</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Fees Collected (This Month) */}
@@ -625,14 +634,16 @@ export function DashboardView({
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onNavigate('attendance')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#1D599F] hover:text-[#083463] hover:underline whitespace-nowrap shrink-0"
-              >
-                <span>View Details</span>
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+              {!hideAttendanceNavigation && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('attendance')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#1D599F] hover:text-[#083463] hover:underline whitespace-nowrap shrink-0"
+                >
+                  <span>View Details</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
           </div>
 

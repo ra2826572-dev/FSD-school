@@ -1036,6 +1036,41 @@ export function useSchoolStore(userEmail?: string, options?: UseSchoolStoreOptio
     applySupabaseSnapshotMerge,
   ]);
 
+  // Keep Admin (/admn) cross-school students & teachers synced automatically across browsers/devices
+  useEffect(() => {
+    if (!includeAllSchools || !normalizedEmail) return;
+    let disposed = false;
+
+    const pullAllSchools = async () => {
+      const dir = await fetchAllSchoolsPeopleFromSupabase();
+      if (disposed) return;
+      setCloudDirectory(dir);
+      setLocalDirectoryTick((n) => n + 1);
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void pullAllSchools();
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pullAllSchools();
+      }
+    }, 10000);
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [includeAllSchools, normalizedEmail]);
+
   const refreshStore = useCallback(() => {
     const activeKey = storageKeyRef.current;
     const activeEmail = userEmailRef.current;
@@ -2377,9 +2412,44 @@ export function useSchoolStore(userEmail?: string, options?: UseSchoolStoreOptio
             )
           : prev.teachers,
       }));
+
+      if (schoolRenamed && nextSchoolName) {
+        const activeEmail = userEmailRef.current;
+        const renamedStudents = rawStateRef.current.students
+          .filter((s) => !s.schoolName || s.schoolName === prevSchoolName)
+          .map((s) => ({ ...s, schoolName: nextSchoolName, sourceEmail: s.sourceEmail || activeEmail || undefined }));
+        const renamedTeachers = rawStateRef.current.teachers
+          .filter((t) => !t.schoolName || t.schoolName === prevSchoolName)
+          .map((t) => ({ ...t, schoolName: nextSchoolName, sourceEmail: t.sourceEmail || activeEmail || undefined }));
+
+        for (const s of renamedStudents) {
+          upsertStudentIntoMasterRegistry(s);
+        }
+        for (const t of renamedTeachers) {
+          upsertTeacherIntoMasterRegistry(t);
+        }
+        if (includeAllSchools) {
+          setLocalDirectoryTick((n) => n + 1);
+        }
+
+        if (renamedStudents.length > 0 || renamedTeachers.length > 0) {
+          void (async () => {
+            const isOwner = activeEmail ? await checkCloudOwnership(activeEmail) : false;
+            for (const s of renamedStudents) {
+              const usePrimaryRaw = isOwner && !s.cloudKey?.includes('@@');
+              await syncStudentToSupabase(s, { isPrimaryOwner: usePrimaryRaw });
+            }
+            for (const t of renamedTeachers) {
+              const usePrimaryRaw = isOwner && !t.cloudKey?.includes('@@');
+              await syncTeacherToSupabase(t, { isPrimaryOwner: usePrimaryRaw });
+            }
+          })();
+        }
+      }
+
       void runIfCloudOwned(() => syncSchoolSettingsToSupabase(merged));
     },
-    [setState, runIfCloudOwned]
+    [setState, runIfCloudOwned, includeAllSchools, checkCloudOwnership]
   );
 
   const clearAllData = useCallback(() => {
