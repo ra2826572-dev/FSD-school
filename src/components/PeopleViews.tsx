@@ -238,7 +238,7 @@ export function StudentsView({
           <div>
             <h2 className="text-base font-semibold text-slate-900">Student Directory</h2>
             <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-              {schoolName} · {formatCount(totalStudents)} enrolled across Grades 1–10 · Showing {filtered.length} records
+              {schoolOptions.length > 2 && schoolFilter === 'All' ? 'All Schools' : schoolFilter !== 'All' ? schoolFilter : schoolName} · {formatCount(totalStudents)} enrolled across Grades 1–10 · Showing {filtered.length} records
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -416,8 +416,10 @@ export function StudentsView({
                         <span className="hover:underline">{student.name}</span>
                       </button>
                     </td>
-                    <td className="py-3 px-4 text-xs font-medium text-[#083463] whitespace-nowrap">
-                      {student.schoolName || schoolName}
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#EAF3FF] text-[#083463] text-xs font-semibold">
+                        {student.schoolName || schoolName}
+                      </span>
                     </td>
                     <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                       {student.grade} · {student.section}
@@ -822,11 +824,22 @@ export function TeachersView({
       return;
     }
 
+    const targetSchoolName = teacherSchoolName.trim() || schoolName;
+    const sameSchoolIds = new Set(
+      teachers
+        .filter((t) => (t.schoolName || schoolName).trim().toLowerCase() === targetSchoolName.toLowerCase())
+        .map((t) => t.employeeId.toUpperCase())
+    );
+    let seq = 101 + teachers.length;
+    while (sameSchoolIds.has(`EMP-${seq}`)) {
+      seq += 1;
+    }
+
     onAddTeacher(
       {
-        employeeId: `EMP-${101 + teachers.length}`,
+        employeeId: `EMP-${seq}`,
         name: name.trim(),
-        schoolName: teacherSchoolName.trim() || schoolName,
+        schoolName: targetSchoolName,
         designation: designation.trim() || `${subject.trim()} Teacher`,
         subject: subject.trim(),
         department,
@@ -884,7 +897,7 @@ export function TeachersView({
           <div>
             <h2 className="text-base font-semibold text-slate-900">Faculty Directory</h2>
             <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-              {schoolName} · {formatCount(totalTeachers)} faculty members · Subject assignments and monthly salary rates
+              {schoolOptions.length > 2 && schoolFilter === 'All' ? 'All Schools' : schoolFilter !== 'All' ? schoolFilter : schoolName} · {formatCount(totalTeachers)} faculty members · Subject assignments and monthly salary rates
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -1044,8 +1057,10 @@ export function TeachersView({
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-xs font-medium text-[#083463] whitespace-nowrap">
-                          {teacher.schoolName || schoolName}
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#EAF3FF] text-[#083463] text-xs font-semibold">
+                            {teacher.schoolName || schoolName}
+                          </span>
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <div className="text-slate-800 font-medium">{teacher.subject}</div>

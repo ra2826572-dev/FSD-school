@@ -229,20 +229,20 @@ function normalizeParsedSchoolState(
 }
 
 function getStudentMergeKey(s: StudentRecord): string {
-  const cloud = safeKey(s.cloudKey);
-  if (cloud) return cloud;
   const school = safeKey(s.schoolName);
   const roll = safeKey(s.rollNo);
   if (school && roll) return `${school}::${roll}`;
+  const cloud = safeKey(s.cloudKey);
+  if (cloud) return cloud;
   return roll || String(s.id ?? '');
 }
 
 function getTeacherMergeKey(t: TeacherRecord): string {
-  const cloud = safeKey(t.cloudKey);
-  if (cloud) return cloud;
   const school = safeKey(t.schoolName);
   const emp = safeKey(t.employeeId);
   if (school && emp) return `${school}::${emp}`;
+  const cloud = safeKey(t.cloudKey);
+  if (cloud) return cloud;
   return emp || String(t.id ?? '');
 }
 
@@ -997,20 +997,38 @@ export function useSchoolStore(userEmail?: string, options?: UseSchoolStoreOptio
             await pushFullStateToSupabase(current);
           }
         } else {
-          // Ensure existing local students/teachers from non-primary schools are registered for Admin
+          // Ensure existing local students/teachers from non-primary schools are registered for Admin & synced to Supabase
           for (const s of current.students) {
-            upsertStudentIntoMasterRegistry({
+            const stuSchool = s.schoolName?.trim() || current.settings.schoolName;
+            const stuEmail = s.sourceEmail || normalizedEmail;
+            const cloudKey =
+              s.cloudKey || buildCloudScopeKey(s.rollNo, stuSchool, stuEmail, false);
+            const taggedStu: StudentRecord = {
               ...s,
-              schoolName: s.schoolName?.trim() || current.settings.schoolName,
-              sourceEmail: s.sourceEmail || normalizedEmail,
-            });
+              schoolName: stuSchool,
+              sourceEmail: stuEmail,
+              cloudKey,
+            };
+            upsertStudentIntoMasterRegistry(taggedStu);
+            if (!cancelled) {
+              await syncStudentToSupabase(taggedStu, { isPrimaryOwner: false });
+            }
           }
           for (const t of current.teachers) {
-            upsertTeacherIntoMasterRegistry({
+            const tchSchool = t.schoolName?.trim() || current.settings.schoolName;
+            const tchEmail = t.sourceEmail || normalizedEmail;
+            const cloudKey =
+              t.cloudKey || buildCloudScopeKey(t.employeeId, tchSchool, tchEmail, false);
+            const taggedTch: TeacherRecord = {
               ...t,
-              schoolName: t.schoolName?.trim() || current.settings.schoolName,
-              sourceEmail: t.sourceEmail || normalizedEmail,
-            });
+              schoolName: tchSchool,
+              sourceEmail: tchEmail,
+              cloudKey,
+            };
+            upsertTeacherIntoMasterRegistry(taggedTch);
+            if (!cancelled) {
+              await syncTeacherToSupabase(taggedTch, { isPrimaryOwner: false });
+            }
           }
         }
 
@@ -1097,6 +1115,36 @@ export function useSchoolStore(userEmail?: string, options?: UseSchoolStoreOptio
             }
           } else if (stateHasRecords(rawStateRef.current)) {
             await pushFullStateToSupabase(rawStateRef.current);
+          }
+        } else {
+          const current = rawStateRef.current;
+          for (const s of current.students) {
+            const stuSchool = s.schoolName?.trim() || current.settings.schoolName;
+            const stuEmail = s.sourceEmail || activeEmail;
+            const cloudKey =
+              s.cloudKey || buildCloudScopeKey(s.rollNo, stuSchool, stuEmail, false);
+            const taggedStu: StudentRecord = {
+              ...s,
+              schoolName: stuSchool,
+              sourceEmail: stuEmail,
+              cloudKey,
+            };
+            upsertStudentIntoMasterRegistry(taggedStu);
+            await syncStudentToSupabase(taggedStu, { isPrimaryOwner: false });
+          }
+          for (const t of current.teachers) {
+            const tchSchool = t.schoolName?.trim() || current.settings.schoolName;
+            const tchEmail = t.sourceEmail || activeEmail;
+            const cloudKey =
+              t.cloudKey || buildCloudScopeKey(t.employeeId, tchSchool, tchEmail, false);
+            const taggedTch: TeacherRecord = {
+              ...t,
+              schoolName: tchSchool,
+              sourceEmail: tchEmail,
+              cloudKey,
+            };
+            upsertTeacherIntoMasterRegistry(taggedTch);
+            await syncTeacherToSupabase(taggedTch, { isPrimaryOwner: false });
           }
         }
 
@@ -1326,6 +1374,14 @@ export function useSchoolStore(userEmail?: string, options?: UseSchoolStoreOptio
           newStudent.cloudKey ||
           buildCloudScopeKey(newStudent.rollNo, resolvedSchoolName, activeEmail, usePrimaryRaw);
         const studentForCloud: StudentRecord = { ...newStudent, cloudKey };
+        if (cloudKey && cloudKey !== newStudent.cloudKey) {
+          setState((prev) => ({
+            ...prev,
+            students: prev.students.map((s) =>
+              s.id === newStudent.id ? { ...s, cloudKey } : s
+            ),
+          }));
+        }
         upsertStudentIntoMasterRegistry(studentForCloud);
         await syncStudentToSupabase(studentForCloud, { isPrimaryOwner: usePrimaryRaw });
         if (createdClass && isOwner) {
@@ -1506,6 +1562,14 @@ export function useSchoolStore(userEmail?: string, options?: UseSchoolStoreOptio
           newTeacher.cloudKey ||
           buildCloudScopeKey(newTeacher.employeeId, resolvedSchoolName, activeEmail, usePrimaryRaw);
         const teacherForCloud: TeacherRecord = { ...newTeacher, cloudKey };
+        if (cloudKey && cloudKey !== newTeacher.cloudKey) {
+          setState((prev) => ({
+            ...prev,
+            teachers: prev.teachers.map((t) =>
+              t.id === newTeacher.id ? { ...t, cloudKey } : t
+            ),
+          }));
+        }
         upsertTeacherIntoMasterRegistry(teacherForCloud);
         await syncTeacherToSupabase(teacherForCloud, { isPrimaryOwner: usePrimaryRaw });
         if (isOwner) {
@@ -2498,19 +2562,33 @@ export function useSchoolStore(userEmail?: string, options?: UseSchoolStoreOptio
     }
     const allowed = await checkCloudOwnership(activeEmail);
     if (!allowed) {
+      const targetList = includeAllSchools ? stateRef.current : rawStateRef.current;
+      for (const stu of targetList.students) {
+        const stuSchool = stu.schoolName?.trim() || targetList.settings.schoolName;
+        const stuEmail = stu.sourceEmail || activeEmail;
+        const cloudKey =
+          stu.cloudKey || buildCloudScopeKey(stu.rollNo, stuSchool, stuEmail, false);
+        await syncStudentToSupabase(
+          { ...stu, schoolName: stuSchool, sourceEmail: stuEmail, cloudKey },
+          { isPrimaryOwner: false }
+        );
+      }
+      for (const tch of targetList.teachers) {
+        const tchSchool = tch.schoolName?.trim() || targetList.settings.schoolName;
+        const tchEmail = tch.sourceEmail || activeEmail;
+        const cloudKey =
+          tch.cloudKey || buildCloudScopeKey(tch.employeeId, tchSchool, tchEmail, false);
+        await syncTeacherToSupabase(
+          { ...tch, schoolName: tchSchool, sourceEmail: tchEmail, cloudKey },
+          { isPrimaryOwner: false }
+        );
+      }
       if (includeAllSchools) {
-        for (const stu of stateRef.current.students) {
-          await syncStudentToSupabase(stu, { isPrimaryOwner: false });
-        }
-        for (const tch of stateRef.current.teachers) {
-          await syncTeacherToSupabase(tch, { isPrimaryOwner: false });
-        }
         return { ok: true, error: null };
       }
       return {
-        ok: false,
-        error:
-          'Cloud workspace in Supabase belongs to another email. This email workspace is saved separately in your browser.',
+        ok: true,
+        error: null,
       };
     }
     return pushFullStateToSupabase(includeAllSchools ? stateRef.current : rawStateRef.current);
