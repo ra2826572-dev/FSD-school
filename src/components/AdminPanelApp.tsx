@@ -124,7 +124,7 @@ const ADMIN_NAV_ITEMS: Array<{
   { id: 'dashboard', label: 'Admin Overview', icon: LayoutDashboard },
   { id: 'portal_users', label: 'Users & Security', icon: UserCog },
   { id: 'students', label: 'Students', icon: Users },
-  { id: 'teachers', label: 'Faculty', icon: UserCheck },
+  { id: 'teachers', label: 'Teachers', icon: UserCheck },
   { id: 'fees', label: 'Fee Management', icon: Banknote },
   { id: 'payroll', label: 'Faculty Payroll', icon: Wallet },
   { id: 'exams', label: 'Exams & Results', icon: ClipboardList },
