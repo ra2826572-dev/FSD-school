@@ -2038,6 +2038,7 @@ function AdminPanelContent() {
                     onUpsertTeacherAttendance={upsertTeacherAttendance}
                     onDeleteTeacherAttendance={deleteTeacherAttendance}
                     onNotify={notify}
+                    hideQuickStatusButtons
                   />
                 )}
 

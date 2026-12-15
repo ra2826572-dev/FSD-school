@@ -49,6 +49,7 @@ interface TeacherAttendanceViewProps {
   }) => void;
   onDeleteTeacherAttendance: (id: string) => void;
   onNotify: (type: 'success' | 'error' | 'info', message: string) => void;
+  hideQuickStatusButtons?: boolean;
 }
 
 const STATUS_OPTIONS: TeacherAttendanceStatus[] = ['Present', 'Late', 'Half Day', 'Absent'];
@@ -76,6 +77,7 @@ export function TeacherAttendanceView({
   onUpsertTeacherAttendance,
   onDeleteTeacherAttendance,
   onNotify,
+  hideQuickStatusButtons = false,
 }: TeacherAttendanceViewProps) {
   const todayIso = getKarachiDateString();
   const currentMY = getKarachiMonthYear();
@@ -651,7 +653,11 @@ export function TeacherAttendanceView({
                       <th className="py-2.5 px-4">Status</th>
                       <th className="py-2.5 px-4">Check-In</th>
                       <th className="py-2.5 px-4">Check-Out</th>
-                      {canEdit && <th className="py-2.5 pl-4 text-right print:hidden">Mark / Edit</th>}
+                      {canEdit && (
+                        <th className="py-2.5 pl-4 text-right print:hidden">
+                          {hideQuickStatusButtons ? 'Actions' : 'Mark / Edit'}
+                        </th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
@@ -752,35 +758,36 @@ export function TeacherAttendanceView({
                         {canEdit && (
                           <td className="py-3 pl-4 text-right whitespace-nowrap print:hidden">
                             <div className="inline-flex items-center gap-1">
-                              {STATUS_OPTIONS.map((opt) => (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  onClick={() => {
-                                    onUpsertTeacherAttendance({
-                                      teacherId: teacher.id,
-                                      date: selectedDate,
-                                      status: opt,
-                                      checkIn:
-                                        opt === 'Absent'
-                                          ? ''
-                                          : record?.checkIn || (opt === 'Late' ? '08:30' : '08:00'),
-                                      checkOut:
-                                        opt === 'Absent'
-                                          ? ''
-                                          : record?.checkOut || (opt === 'Half Day' ? '12:00' : '14:00'),
-                                    });
-                                    onNotify('success', `${teacher.name} marked ${opt} (${selectedDate}).`);
-                                  }}
-                                  className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors ${
-                                    status === opt
-                                      ? 'bg-[#083463] text-white'
-                                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                                  }`}
-                                >
-                                  {opt}
-                                </button>
-                              ))}
+                              {!hideQuickStatusButtons &&
+                                STATUS_OPTIONS.map((opt) => (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    onClick={() => {
+                                      onUpsertTeacherAttendance({
+                                        teacherId: teacher.id,
+                                        date: selectedDate,
+                                        status: opt,
+                                        checkIn:
+                                          opt === 'Absent'
+                                            ? ''
+                                            : record?.checkIn || (opt === 'Late' ? '08:30' : '08:00'),
+                                        checkOut:
+                                          opt === 'Absent'
+                                            ? ''
+                                            : record?.checkOut || (opt === 'Half Day' ? '12:00' : '14:00'),
+                                      });
+                                      onNotify('success', `${teacher.name} marked ${opt} (${selectedDate}).`);
+                                    }}
+                                    className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                                      status === opt
+                                        ? 'bg-[#083463] text-white'
+                                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                    }`}
+                                  >
+                                    {opt}
+                                  </button>
+                                ))}
                               <button
                                 type="button"
                                 onClick={() => openEditModal(teacher.id, selectedDate)}
