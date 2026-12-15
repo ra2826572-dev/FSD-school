@@ -163,6 +163,9 @@ export function StudentProfileView({
                 <span className="font-mono text-xs font-semibold text-[#083463] bg-[#EAF3FF] px-2.5 py-0.5 rounded-md tabular-nums">
                   {student.rollNo}
                 </span>
+                <span className="text-xs font-semibold text-[#083463] bg-slate-100 px-2.5 py-0.5 rounded-md">
+                  {student.schoolName || settings.schoolName}
+                </span>
               </div>
               <p className="text-sm font-medium text-slate-700">
                 {student.grade} · Section {student.section}

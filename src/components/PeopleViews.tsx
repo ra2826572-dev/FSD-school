@@ -54,6 +54,7 @@ export function StudentsView({
   onNotify,
 }: StudentsViewProps) {
   const [query, setQuery] = useState('');
+  const [schoolFilter, setSchoolFilter] = useState('All');
   const [gradeFilter, setGradeFilter] = useState('All');
   const [sortBy, setSortBy] = useState<'rollNo' | 'name' | 'attendancePct'>('rollNo');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
@@ -95,6 +96,14 @@ export function StudentsView({
     reader.readAsDataURL(file);
   };
 
+  const schoolOptions = useMemo(() => {
+    const unique = Array.from(
+      new Set(students.map((s) => (s.schoolName || schoolName).trim()).filter(Boolean))
+    );
+    unique.sort((a, b) => a.localeCompare(b));
+    return ['All', ...unique];
+  }, [students, schoolName]);
+
   const grades = useMemo(() => {
     const unique = Array.from(new Set(students.map((s) => s.grade)));
     unique.sort((a, b) => {
@@ -108,6 +117,8 @@ export function StudentsView({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = students.filter((s) => {
+      const resolvedSchool = (s.schoolName || schoolName).trim();
+      const matchesSchool = schoolFilter === 'All' || resolvedSchool === schoolFilter;
       const matchesGrade = gradeFilter === 'All' || s.grade === gradeFilter;
       const matchesQuery =
         !q ||
@@ -115,8 +126,8 @@ export function StudentsView({
         s.rollNo.toLowerCase().includes(q) ||
         s.guardian.toLowerCase().includes(q) ||
         s.phone.toLowerCase().includes(q) ||
-        (s.schoolName || schoolName).toLowerCase().includes(q);
-      return matchesGrade && matchesQuery;
+        resolvedSchool.toLowerCase().includes(q);
+      return matchesSchool && matchesGrade && matchesQuery;
     });
 
     return [...list].sort((a, b) => {
@@ -130,7 +141,7 @@ export function StudentsView({
       }
       return sortDir === 'asc' ? cmp : -cmp;
     });
-  }, [students, query, gradeFilter, sortBy, sortDir]);
+  }, [students, query, schoolFilter, gradeFilter, sortBy, sortDir, schoolName]);
 
   const toggleSort = (field: 'rollNo' | 'name' | 'attendancePct') => {
     if (sortBy === field) {
@@ -157,12 +168,17 @@ export function StudentsView({
       return;
     }
 
+    const targetSchoolName = studentSchoolName.trim() || schoolName;
     const trimmedRoll = rollNo.trim();
     if (
       trimmedRoll &&
-      students.some((s) => s.rollNo.toLowerCase() === trimmedRoll.toLowerCase())
+      students.some(
+        (s) =>
+          (s.schoolName || schoolName).trim().toLowerCase() === targetSchoolName.toLowerCase() &&
+          s.rollNo.toLowerCase() === trimmedRoll.toLowerCase()
+      )
     ) {
-      onNotify('error', `Roll number ${trimmedRoll} is already assigned to another student.`);
+      onNotify('error', `Roll number ${trimmedRoll} is already assigned to another student in ${targetSchoolName}.`);
       return;
     }
 
@@ -172,7 +188,7 @@ export function StudentsView({
     onAddStudent({
       rollNo: finalRoll,
       name: name.trim(),
-      schoolName: studentSchoolName.trim() || schoolName,
+      schoolName: targetSchoolName,
       grade,
       section,
       guardian: guardian.trim(),
@@ -271,6 +287,21 @@ export function StudentsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {schoolOptions.length > 2 && (
+              <select
+                aria-label="Filter by school"
+                value={schoolFilter}
+                onChange={(e) => setSchoolFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-[#083463] focus:outline-none focus:ring-2 focus:ring-[#1D599F]"
+              >
+                {schoolOptions.map((sch) => (
+                  <option key={sch} value={sch}>
+                    {sch === 'All' ? 'All Schools' : sch}
+                  </option>
+                ))}
+              </select>
+            )}
+
             <select
               aria-label="Filter by grade"
               value={gradeFilter}
@@ -317,7 +348,10 @@ export function StudentsView({
             {canModify && students.length === 0 && (
               <button
                 type="button"
-                onClick={() => setShowAddModal(true)}
+                onClick={() => {
+                  setStudentSchoolName(schoolName);
+                  setShowAddModal(true);
+                }}
                 className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#083463] hover:bg-[#0D4480] rounded-lg"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -691,6 +725,7 @@ export function TeachersView({
 }: TeachersViewProps) {
   const currentMY = getKarachiMonthYear();
   const [query, setQuery] = useState('');
+  const [schoolFilter, setSchoolFilter] = useState('All');
   const [deptFilter, setDeptFilter] = useState('All');
   const [sortBy, setSortBy] = useState<'name' | 'subject' | 'salary'>('name');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -735,6 +770,14 @@ export function TeachersView({
     reader.readAsDataURL(file);
   };
 
+  const schoolOptions = useMemo(() => {
+    const unique = Array.from(
+      new Set(teachers.map((t) => (t.schoolName || schoolName).trim()).filter(Boolean))
+    );
+    unique.sort((a, b) => a.localeCompare(b));
+    return ['All', ...unique];
+  }, [teachers, schoolName]);
+
   const departments = useMemo(() => {
     const unique = Array.from(new Set(teachers.map((t) => t.department)));
     return ['All', ...unique.sort()];
@@ -743,6 +786,8 @@ export function TeachersView({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = teachers.filter((t) => {
+      const resolvedSchool = (t.schoolName || schoolName).trim();
+      const matchesSchool = schoolFilter === 'All' || resolvedSchool === schoolFilter;
       const matchesDept = deptFilter === 'All' || t.department === deptFilter;
       const matchesQuery =
         !q ||
@@ -750,8 +795,8 @@ export function TeachersView({
         (t.designation || '').toLowerCase().includes(q) ||
         t.subject.toLowerCase().includes(q) ||
         t.employeeId.toLowerCase().includes(q) ||
-        (t.schoolName || schoolName).toLowerCase().includes(q);
-      return matchesDept && matchesQuery;
+        resolvedSchool.toLowerCase().includes(q);
+      return matchesSchool && matchesDept && matchesQuery;
     });
 
     return [...list].sort((a, b) => {
@@ -759,7 +804,7 @@ export function TeachersView({
       if (sortBy === 'subject') return a.subject.localeCompare(b.subject);
       return a.name.localeCompare(b.name);
     });
-  }, [teachers, query, deptFilter, sortBy]);
+  }, [teachers, query, schoolFilter, deptFilter, sortBy, schoolName]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -889,6 +934,20 @@ export function TeachersView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {schoolOptions.length > 2 && (
+                  <select
+                    aria-label="Filter teachers by school"
+                    value={schoolFilter}
+                    onChange={(e) => setSchoolFilter(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-[#083463]"
+                  >
+                    {schoolOptions.map((sch) => (
+                      <option key={sch} value={sch}>
+                        {sch === 'All' ? 'All Schools' : sch}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <select
                   aria-label="Filter by department"
                   value={deptFilter}
@@ -924,7 +983,10 @@ export function TeachersView({
                 {canModify && teachers.length === 0 && (
                   <button
                     type="button"
-                    onClick={() => setShowAddModal(true)}
+                    onClick={() => {
+                      setTeacherSchoolName(schoolName);
+                      setShowAddModal(true);
+                    }}
                     className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#083463] hover:bg-[#0D4480] rounded-lg"
                   >
                     <Plus className="w-3.5 h-3.5" />

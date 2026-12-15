@@ -39,6 +39,8 @@ export interface StudentRecord {
   feeStatus: 'Paid' | 'Pending' | 'Overdue' | 'Partial';
   status: StudentStatus;
   schoolName?: string;
+  sourceEmail?: string;
+  cloudKey?: string;
   photoUrl?: string;
   documents?: StudentDocument[];
 }
@@ -56,6 +58,8 @@ export interface TeacherRecord {
   status: 'Active' | 'On Leave';
   monthlySalary: number;
   schoolName?: string;
+  sourceEmail?: string;
+  cloudKey?: string;
   photoUrl?: string;
 }
 

@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS public.students (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     name TEXT NOT NULL,
     roll_number TEXT NOT NULL UNIQUE,
+    school_name TEXT DEFAULT '',
     grade TEXT NOT NULL,
     section TEXT NOT NULL,
     guardian TEXT NOT NULL,
@@ -54,11 +55,14 @@ CREATE TABLE IF NOT EXISTS public.students (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW())
 );
 
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS school_name TEXT DEFAULT '';
+
 -- 5. Teachers Table
 CREATE TABLE IF NOT EXISTS public.teachers (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     employee_id TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
+    school_name TEXT DEFAULT '',
     designation TEXT NOT NULL,
     subject TEXT NOT NULL,
     department TEXT NOT NULL,
@@ -70,6 +74,8 @@ CREATE TABLE IF NOT EXISTS public.teachers (
     photo_url TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW())
 );
+
+ALTER TABLE public.teachers ADD COLUMN IF NOT EXISTS school_name TEXT DEFAULT '';
 
 -- 6. Attendance Sessions Table
 CREATE TABLE IF NOT EXISTS public.attendance_sessions (

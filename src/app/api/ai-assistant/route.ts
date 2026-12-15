@@ -25,13 +25,7 @@ import {
   readCookieValue,
   verifyPortalSessionToken,
 } from '../../../lib/aiSession';
-import {
-  formatDisplayDatePK,
-  getIsoWeekdayLabel,
-  getKarachiDateString,
-  getKarachiMonthYear,
-  getKarachiTimeString,
-} from '../../../utils/dateKarachi';
+import { getKarachiDateString, getKarachiMonthYear } from '../../../utils/dateKarachi';
 
 interface ChatMessageInput {
   role: 'user' | 'assistant';
@@ -46,311 +40,6 @@ function resolveServerGeminiApiKey(): string {
     process.env.API_KEY ||
     ''
   ).trim();
-}
-
-function buildVerifiedDatabaseFallbackReply(
-  scope: AuthorizedSchoolScope,
-  userPrompt: string
-): { reply: string; report?: AIReportPayload } {
-  const raw = userPrompt.trim();
-  const q = raw.toLowerCase();
-  const schoolName = scope.state.settings.schoolName || 'School';
-  const assistantName =
-    scope.state.settings.aiConfig?.assistantName?.trim() || `${schoolName} AI`;
-  const isRomanUrdu =
-    /\b(aj|aaj|kia|kya|ha|hai|hain|ko|ka|ki|ke|kitne|kitni|kaun|batao|dikhao|salam|assalam|haal|tareekh|waqt|bach|ustad|tankhwa|hazri|haazri|chutti|bakaya|paisa|madad)\b/.test(
-      q
-    );
-
-  // 1. Report / PDF requests
-  if (/\b(report|pdf)\b/.test(q)) {
-    const type: AIReportType = /\b(fee|fees|challan|collect)\b/.test(q)
-      ? 'fee_collection'
-      : /\b(exam|result|mark)\b/.test(q)
-      ? 'exam_performance'
-      : /\b(teacher|staff|faculty).*(attend|hazri|haazri)\b/.test(q)
-      ? 'teacher_attendance'
-      : /\b(attend|hazri|haazri)\b/.test(q)
-      ? 'student_attendance'
-      : /\bmonth/.test(q)
-      ? 'monthly_school'
-      : /\bweek/.test(q)
-      ? 'weekly_school'
-      : 'daily_school';
-    const repRes = buildStructuredReport(scope, { reportType: type });
-    if (repRes.authorized === false) {
-      return { reply: repRes.message };
-    }
-    return {
-      reply: `Generated **${repRes.report.title}** from verified ${schoolName} records. Click **Download PDF** below to print or save.`,
-      report: repRes.report,
-    };
-  }
-
-  // 2. Date / Time / Day questions
-  if (
-    /\b(date|tareekh|tarikh|today|aj|aaj|time|waqt|clock|day|din|weekday|month|mahina)\b/.test(q) &&
-    !/\b(attend|fee|exam|report|timetable|schedule|student|teacher)\b/.test(q)
-  ) {
-    const todayIso = getKarachiDateString();
-    const timePK = getKarachiTimeString();
-    const weekday = getIsoWeekdayLabel(todayIso);
-    const { monthLabel } = getKarachiMonthYear();
-    const displayDate = formatDisplayDatePK(todayIso);
-    const weekdayFull: Record<string, string> = {
-      Mon: 'Monday',
-      Tue: 'Tuesday',
-      Wed: 'Wednesday',
-      Thu: 'Thursday',
-      Fri: 'Friday',
-      Sat: 'Saturday',
-      Sun: 'Sunday',
-    };
-    const dayName = weekdayFull[weekday] || weekday;
-    if (isRomanUrdu) {
-      return {
-        reply: [
-          `Aaj ki date **${displayDate}** (${todayIso}) aur din **${dayName}** hai.`,
-          `Pakistan Standard Time (Asia/Karachi): **${timePK}** (${monthLabel}).`,
-          `School: **${schoolName}** (${scope.state.settings.academicYear}).`,
-        ].join('\n'),
-      };
-    }
-    return {
-      reply: [
-        `Today's date is **${displayDate}** (${todayIso}), **${dayName}**.`,
-        `Current Pakistan time (Asia/Karachi): **${timePK}** (${monthLabel}).`,
-        `School: **${schoolName}** (${scope.state.settings.academicYear}).`,
-      ].join('\n'),
-    };
-  }
-
-  // 3. Greetings / Identity / Help
-  if (
-    /^(salam|assalam|assalamu|aoa|hi|hello|hey|salam alaikum|how are you|kya haal|kaise ho|help|madad|who are you|tum kaun ho|ap kaun)\b/.test(
-      q
-    ) ||
-    /\b(who are you|your name|tumhara naam|kya kar sakte|what can you do)\b/.test(q)
-  ) {
-    if (isRomanUrdu) {
-      return {
-        reply: [
-          `Waalaikum Assalam! Main **${assistantName}** hoon — **${schoolName}** ka private school assistant.`,
-          '',
-          'Aap mujh se school ke mutabiq kuch bhi pooch sakte hain:',
-          '* Students ki list, roll numbers, ya class-wise tadad',
-          '* Aaj ya is mahine ki Attendance aur absent students',
-          '* Fees collection, pending/overdue dues',
-          '* Teachers, salaries, exams/results, timetable, aur PDF reports',
-        ].join('\n'),
-      };
-    }
-    return {
-      reply: [
-        `Hello! I am **${assistantName}**, the dedicated assistant for **${schoolName}**.`,
-        '',
-        'You can ask me about:',
-        '* Student roster, class-wise counts, or student search',
-        '* Daily & monthly attendance and absent students',
-        '* Fee collection, pending & overdue challans',
-        '* Faculty details, exams/results, timetable, school info, and PDF reports',
-      ].join('\n'),
-    };
-  }
-
-  const lines: string[] = [`**${schoolName} — Verified Records**`, ''];
-
-  // 4. Fees / Dues / Collection
-  if (/\b(fee|fees|challan|pending|overdue|dues|bakaya|income|collection|paisa)\b/.test(q)) {
-    const fees = queryFeesFinanceIntelligence(scope, {});
-    if (!fees.authorized) {
-      return { reply: fees.message || 'Fee records are restricted for your role.' };
-    }
-    if (fees.totalsPKR) {
-      lines.push(
-        `* **Total Billed:** Rs ${fees.totalsPKR.totalBilled.toLocaleString()}`,
-        `* **Total Collected:** Rs ${fees.totalsPKR.totalCollected.toLocaleString()} (${fees.totalsPKR.collectionRatePct}%)`,
-        `* **Pending Fees:** Rs ${fees.totalsPKR.totalPending.toLocaleString()}`,
-        `* **Overdue Fees:** Rs ${fees.totalsPKR.totalOverdue.toLocaleString()}`,
-        `* **Today's Collection (${fees.dailyCollectionPKR?.date || ''}):** Rs ${(fees.dailyCollectionPKR?.collected || 0).toLocaleString()}`
-      );
-      if (fees.studentWisePending && fees.studentWisePending.length > 0) {
-        lines.push('', '**Top Pending Fee Accounts:**');
-        for (const item of fees.studentWisePending.slice(0, 8)) {
-          lines.push(
-            `- ${item.studentName} (${item.gradeSection}): Rs ${item.pendingBalancePKR.toLocaleString()} [${item.statuses}]`
-          );
-        }
-      }
-    }
-    return { reply: lines.join('\n') };
-  }
-
-  // 5. Attendance
-  if (/\b(attend|present|absent|haazri|hazri|leave|chutti)\b/.test(q)) {
-    const att = queryAttendanceIntelligence(scope, {});
-    const day = att.studentAttendanceOnDate;
-    lines.push(
-      `* **Date (${att.date}):** ${day.presentCount} Present, ${day.absentCount} Absent, ${day.leaveCount} Leave (${day.attendanceRatePct}% rate)`,
-      `* **Monthly Attendance (${att.monthlyStudentAttendance.month}):** ${att.monthlyStudentAttendance.monthlyAttendancePct}% across ${att.monthlyStudentAttendance.sessionsCount} sessions`
-    );
-    if (day.absentStudents.length > 0) {
-      lines.push('', '**Absent Today:**');
-      for (const s of day.absentStudents.slice(0, 10)) {
-        lines.push(`- ${s.name} (${s.rollNo}, ${s.className})`);
-      }
-    }
-    if (att.frequentlyAbsentStudents.length > 0) {
-      lines.push('', '**Low Attendance Alerts:**');
-      for (const s of att.frequentlyAbsentStudents.slice(0, 5)) {
-        lines.push(`- ${s.name} (${s.grade}-${s.section}): ${s.attendancePct}%`);
-      }
-    }
-    return { reply: lines.join('\n') };
-  }
-
-  // 6. Teachers / Staff / Payroll
-  if (/\b(teacher|teachers|ustad|faculty|staff|salary|salaries|payroll|tankhwa)\b/.test(q)) {
-    const tch = queryTeacherIntelligence(scope, {});
-    if (!tch.authorized) {
-      return { reply: tch.message || 'Teacher records are restricted for your role.' };
-    }
-    lines.push(
-      `* **Total Teachers:** ${tch.totalTeachers} (${tch.activeTeachers} Active, ${tch.onLeaveTeachers} On Leave)`,
-      `* **Today's Faculty Attendance:** ${tch.todayTeacherAttendance?.present ?? 0} Present, ${tch.todayTeacherAttendance?.absent ?? 0} Absent, ${tch.todayTeacherAttendance?.late ?? 0} Late`
-    );
-    if (tch.salarySummary && 'totalMonthlyBaseSalaryPKR' in tch.salarySummary) {
-      lines.push(
-        `* **Monthly Base Payroll:** Rs ${(tch.salarySummary.totalMonthlyBaseSalaryPKR || 0).toLocaleString()}`,
-        `* **Paid Payroll:** Rs ${(tch.salarySummary.paidPayrollPKR || 0).toLocaleString()} | **Pending:** Rs ${(tch.salarySummary.pendingPayrollPKR || 0).toLocaleString()}`
-      );
-    }
-    if (tch.teachers.length > 0) {
-      lines.push('', '**Teachers List:**');
-      for (const t of tch.teachers.slice(0, 10)) {
-        lines.push(`- ${t.name} (${t.subject}, ${t.status})`);
-      }
-    }
-    return { reply: lines.join('\n') };
-  }
-
-  // 7. Exams / Marks / Results
-  if (/\b(exam|exams|paper|marks|result|results|topper|top|fail|pass)\b/.test(q)) {
-    const ex = queryExamIntelligence(scope, {});
-    lines.push(
-      `* **Scheduled Exams:** ${ex.scheduledExams.length}`,
-      `* **Evaluated Entries:** ${ex.summary.totalResultEntries} | **Pass Rate:** ${ex.summary.passPercentage}% | **Avg:** ${ex.summary.overallAveragePct}%`
-    );
-    if (ex.topStudents.length > 0) {
-      lines.push('', '**Top Students:**');
-      for (const s of ex.topStudents.slice(0, 5)) {
-        lines.push(`- #${s.rank} ${s.studentName} (${s.grade}): ${s.percentage}% (${s.gradeLetter})`);
-      }
-    }
-    return { reply: lines.join('\n') };
-  }
-
-  // 8. Students (count, list, search by name/roll/class)
-  if (/\b(student|students|bachay|bache|roll|admission|name|naam|list|class|classes|grade|section)\b/.test(q)) {
-    const stu = queryStudentIntelligence(scope, { includeList: true });
-    lines.push(
-      `* **Total Students:** ${stu.totalStudentsInSchool} (${stu.statusBreakdown.active} Active, ${stu.statusBreakdown.onLeave} On Leave, ${stu.statusBreakdown.graduated} Graduated)`
-    );
-    if (stu.classWiseCounts.length > 0) {
-      lines.push(
-        `* **Classes:** ${stu.classWiseCounts.map((c) => `${c.grade} (${c.total})`).join(', ')}`
-      );
-    }
-    if (stu.students.length > 0) {
-      lines.push('', '**Registered Students:**');
-      for (const s of stu.students.slice(0, 15)) {
-        lines.push(
-          `- **${s.name}** (Roll: ${s.rollNo}, ${s.grade}-${s.section}, Attendance: ${s.attendancePct}%, Fee: ${s.feeStatus})`
-        );
-      }
-    } else {
-      lines.push('', 'No student records have been added yet.');
-    }
-    return { reply: lines.join('\n') };
-  }
-
-  // 9. Timetable / Principal / School Info / Announcements
-  if (
-    /\b(timetable|schedule|period|notice|notices|announce|announcement|principal|address|phone|contact|email|school|info)\b/.test(
-      q
-    )
-  ) {
-    const tt = queryTimetableAndSchoolInfo(scope, {});
-    lines.push(
-      `* **School:** ${tt.schoolInformation.schoolName}`,
-      `* **Principal:** ${tt.schoolInformation.principalName || 'Not set'} | **Academic Year:** ${tt.schoolInformation.academicYear}`,
-      `* **Contact:** ${tt.schoolInformation.contactPhone || '-'} | ${tt.schoolInformation.contactEmail || '-'}`,
-      `* **Address:** ${tt.schoolInformation.address || '-'}`,
-      `* **Today (${tt.todayWeekday}):** ${tt.timetableSlots.length} scheduled periods | **Upcoming Exams:** ${tt.upcomingExams.length}`
-    );
-    if (tt.timetableSlots.length > 0) {
-      lines.push('', '**Today Timetable:**');
-      for (const slot of tt.timetableSlots.slice(0, 8)) {
-        lines.push(`- ${slot.time} | ${slot.gradeSection} | ${slot.subject} (${slot.teacher})`);
-      }
-    }
-    if (tt.recentAnnouncements.length > 0) {
-      lines.push('', '**Recent Notices:**');
-      for (const a of tt.recentAnnouncements.slice(0, 5)) {
-        lines.push(`- ${a.title} (${a.date})`);
-      }
-    }
-    return { reply: lines.join('\n') };
-  }
-
-  // 10. Advisor / Recommendations
-  if (/\b(advise|advisor|insight|insights|suggest|suggestion|improve|problem|issue)\b/.test(q)) {
-    const adv = querySchoolAdvisorInsights(scope, 'all');
-    for (const ins of adv.insights) {
-      lines.push(`* **[${ins.area}]** ${ins.observation} — ${ins.recommendation}`);
-    }
-    return { reply: lines.join('\n') };
-  }
-
-  // 11. Check if the user typed a student or teacher name directly
-  const matchingStudent = scope.state.students.find(
-    (s) =>
-      s.name.toLowerCase().includes(q) ||
-      s.rollNo.toLowerCase() === q
-  );
-  if (matchingStudent) {
-    return {
-      reply: [
-        `**Student Record — ${matchingStudent.name}**`,
-        `* **Roll No:** ${matchingStudent.rollNo}`,
-        `* **Class:** ${matchingStudent.grade} - ${matchingStudent.section}`,
-        `* **Guardian:** ${matchingStudent.guardian} (${matchingStudent.phone})`,
-        `* **Status:** ${matchingStudent.status} | **Attendance:** ${matchingStudent.attendancePct}% | **Fee:** ${matchingStudent.feeStatus}`,
-      ].join('\n'),
-    };
-  }
-
-  // 12. Unmatched / general open-ended question when GEMINI_API_KEY is not configured
-  if (isRomanUrdu) {
-    return {
-      reply: [
-        `Aap ne poocha: "${raw}"`,
-        `Is waqt live server par \`GEMINI_API_KEY\` configured nahi hai, is liye sirf **${schoolName}** ke school records aur date/time wale sawalon ke jawab directly chal rahe hain.`,
-        '',
-        'Aap yeh sawal pooch sakte hain: **aj date kia ha**, **students list**, **aaj ki attendance**, **pending fees**, **teachers**, **exam results**, **timetable**, ya **PDF report**.',
-      ].join('\n'),
-    };
-  }
-
-  return {
-    reply: [
-      `You asked: "${raw}"`,
-      `Full open-ended AI chat requires \`GEMINI_API_KEY\` in **Settings > Secrets** on this live server. Meanwhile, I can answer verified **${schoolName}** queries directly:`,
-      '',
-      '* Today\'s date & Pakistan time',
-      '* Students, Attendance, Fees, Teachers, Exams, Timetable, School Info, and PDF Reports',
-    ].join('\n'),
-  };
 }
 
 const TOOL_DECLARATIONS: FunctionDeclaration[] = [
@@ -692,8 +381,6 @@ function buildSystemInstruction(scope: AuthorizedSchoolScope): string {
 }
 
 export async function POST(request: Request) {
-  let activeScope: AuthorizedSchoolScope | null = null;
-  let lastUserMessageText = '';
   try {
     // Verify signed portal session via Bearer token (works reliably inside iframes) or HttpOnly cookie
     const authHeader = request.headers.get('authorization') || '';
@@ -726,7 +413,6 @@ export async function POST(request: Request) {
       portal: session.portal,
       workspaceSnapshot: body.workspaceSnapshot,
     });
-    activeScope = scope;
 
     // Optional fast path: Direct structured report generation from Report Generator panel
     if (body.directReport) {
@@ -762,7 +448,6 @@ export async function POST(request: Request) {
     }
 
     const recentMessages = messages.slice(-14);
-    lastUserMessageText = recentMessages[recentMessages.length - 1]?.text || '';
     const contents: Content[] = recentMessages.map((msg) => ({
       role: msg.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: msg.text.trim() }],
@@ -770,18 +455,13 @@ export async function POST(request: Request) {
 
     const apiKey = resolveServerGeminiApiKey();
     if (!apiKey) {
-      const assistantName =
-        scope.state.settings.aiConfig?.assistantName?.trim() ||
-        `${scope.state.settings.schoolName} AI`;
-      const fallback = buildVerifiedDatabaseFallbackReply(scope, lastUserMessageText);
-      return NextResponse.json({
-        reply: `${fallback.reply}\n\nNote: Server GEMINI_API_KEY is not set in Settings > Secrets yet, so this answer came directly from the verified school engine.`,
-        report: fallback.report,
-        assistantName,
-        schoolName: scope.state.settings.schoolName,
-        verifiedRole: scope.verifiedRole,
-        dataSource: scope.dataSource,
-      });
+      return NextResponse.json(
+        {
+          error:
+            'Gemini API key is not configured on this server. Please add GEMINI_API_KEY in Settings > Secrets and republish.',
+        },
+        { status: 500 }
+      );
     }
 
     const ai = new GoogleGenAI({
@@ -902,39 +582,19 @@ export async function POST(request: Request) {
     if (
       lower.includes('api_key_invalid') ||
       lower.includes('permission_denied') ||
-      lower.includes('api key not valid') ||
+      lower.includes('api key not valid')
+    ) {
+      status = 403;
+      message =
+        'Gemini API key error. Please verify your GEMINI_API_KEY in Settings > Secrets.';
+    } else if (
       lower.includes('resource_exhausted') ||
       lower.includes('429') ||
       lower.includes('quota')
     ) {
-      if (activeScope) {
-        const assistantName =
-          activeScope.state.settings.aiConfig?.assistantName?.trim() ||
-          `${activeScope.state.settings.schoolName} AI`;
-        const fallback = buildVerifiedDatabaseFallbackReply(activeScope, lastUserMessageText);
-        const keyNote =
-          lower.includes('api_key_invalid') ||
-          lower.includes('permission_denied') ||
-          lower.includes('api key not valid')
-            ? 'Gemini API key rejected — please verify `GEMINI_API_KEY` in Settings > Secrets. Showing direct verified school database figures.'
-            : 'High AI traffic reached temporarily; showing direct verified school database figures.';
-        return NextResponse.json({
-          reply: `${fallback.reply}\n\nNote: ${keyNote}`,
-          report: fallback.report,
-          assistantName,
-          schoolName: activeScope.state.settings.schoolName,
-          verifiedRole: activeScope.verifiedRole,
-          dataSource: activeScope.dataSource,
-        });
-      }
-
-      if (lower.includes('api_key_invalid') || lower.includes('permission_denied')) {
-        status = 403;
-        message = 'Gemini API key error. Please verify your API key in Settings > Secrets.';
-      } else {
-        status = 429;
-        message = 'AI request limit reached temporarily. Please wait a moment and try again.';
-      }
+      status = 429;
+      message =
+        'AI request quota/rate limit reached. Please wait a moment and try again or select a billing-enabled key in Settings > Secrets.';
     }
 
     return NextResponse.json({ error: message }, { status });

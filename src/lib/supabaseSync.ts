@@ -243,6 +243,137 @@ export async function syncSchoolSettingsToSupabase(settings: SchoolSettings): Pr
   }
 }
 
+const STUDENT_META_DOC_ID = '__school_meta__';
+let studentsTableSupportsSchoolName = true;
+let teachersTableSupportsSchoolName = true;
+
+function isMissingColumnError(
+  error: { code?: string; message?: string } | null | undefined,
+  columnName: string
+): boolean {
+  if (!error) return false;
+  const msg = (error.message || '').toLowerCase();
+  return (
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    (msg.includes(columnName.toLowerCase()) &&
+      (msg.includes('does not exist') || msg.includes('schema cache') || msg.includes('could not find')))
+  );
+}
+
+export function slugifySchoolScope(value?: string | null): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+}
+
+export function parseCloudScopeKey(raw?: string | null): {
+  displayId: string;
+  cloudKey: string;
+  scopeSlug: string;
+} {
+  const clean = String(raw ?? '').trim();
+  const idx = clean.lastIndexOf('@@');
+  if (idx > 0) {
+    return {
+      displayId: clean.slice(0, idx),
+      cloudKey: clean,
+      scopeSlug: clean.slice(idx + 2),
+    };
+  }
+  return {
+    displayId: clean,
+    cloudKey: clean,
+    scopeSlug: '',
+  };
+}
+
+export function buildCloudScopeKey(
+  baseId: string,
+  schoolName?: string | null,
+  sourceEmail?: string | null,
+  useRawForPrimary = false
+): string {
+  const cleanBase = parseCloudScopeKey(baseId).displayId;
+  if (!cleanBase) return '';
+  if (useRawForPrimary) return cleanBase;
+  const slug = slugifySchoolScope(schoolName) || slugifySchoolScope(sourceEmail);
+  return slug ? `${cleanBase}@@${slug}` : cleanBase;
+}
+
+function encodeStudentDocumentsForDb(
+  docs: StudentDocument[] | undefined,
+  schoolName?: string,
+  sourceEmail?: string
+): StudentDocument[] {
+  const cleanDocs = Array.isArray(docs)
+    ? docs.filter((d) => d && d.id !== STUDENT_META_DOC_ID)
+    : [];
+  const cleanSchool = (schoolName || '').trim();
+  const cleanEmail = (sourceEmail || '').trim().toLowerCase();
+  if (cleanSchool || cleanEmail) {
+    cleanDocs.push({
+      id: STUDENT_META_DOC_ID,
+      title: cleanSchool,
+      status: 'Verified',
+      updatedAt: cleanEmail,
+    });
+  }
+  return cleanDocs;
+}
+
+function encodeTeacherDesignationWithMeta(
+  designation?: string,
+  schoolName?: string,
+  sourceEmail?: string
+): string {
+  const stripped = String(designation || 'Teacher')
+    .replace(/\s*\[\[school=[^\]]+\]\]\s*$/i, '')
+    .trim() || 'Teacher';
+  const cleanSchool = (schoolName || '').trim();
+  const cleanEmail = (sourceEmail || '').trim().toLowerCase();
+  if (!cleanSchool && !cleanEmail) return stripped;
+  const parts = [`school=${encodeURIComponent(cleanSchool)}`];
+  if (cleanEmail) parts.push(`email=${encodeURIComponent(cleanEmail)}`);
+  return `${stripped} [[${parts.join('&')}]]`;
+}
+
+function decodeTeacherDesignationMeta(rawDesignation?: string | null): {
+  designation: string;
+  schoolName: string;
+  sourceEmail: string;
+} {
+  const raw = String(rawDesignation ?? '').trim();
+  const match = raw.match(/\s*\[\[(school=[^\]]+)\]\]\s*$/i);
+  if (!match) {
+    return {
+      designation: raw,
+      schoolName: '',
+      sourceEmail: '',
+    };
+  }
+  const cleanDesignation = raw.slice(0, match.index).trim();
+  let schoolName = '';
+  let sourceEmail = '';
+  for (const part of match[1].split('&')) {
+    const [k, v = ''] = part.split('=');
+    try {
+      if (k === 'school') schoolName = decodeURIComponent(v).trim();
+      if (k === 'email') sourceEmail = decodeURIComponent(v).trim().toLowerCase();
+    } catch {
+      // Ignore malformed encoding
+    }
+  }
+  return {
+    designation: cleanDesignation || 'Teacher',
+    schoolName,
+    sourceEmail,
+  };
+}
+
 function mapStudentFeeStatusToDb(status: StudentRecord['feeStatus']): 'Paid' | 'Pending' | 'Overdue' {
   if (status === 'Paid' || status === 'Overdue') return status;
   return 'Pending';
@@ -253,34 +384,70 @@ function mapFeeTxStatusToDb(status: FeeTransaction['status']): 'Collected' | 'Pe
   return 'Pending';
 }
 
-export async function syncStudentToSupabase(student: StudentRecord): Promise<void> {
+export async function syncStudentToSupabase(
+  student: StudentRecord,
+  options?: { isPrimaryOwner?: boolean }
+): Promise<void> {
   try {
-    const { error } = await supabase.from('students').upsert(
-      {
-        name: student.name,
-        roll_number: student.rollNo,
-        grade: student.grade,
-        section: student.section,
-        guardian: student.guardian,
-        phone: student.phone,
-        address: student.address,
-        fee_status: mapStudentFeeStatusToDb(student.feeStatus),
-        attendance_percentage: Math.round(student.attendancePct ?? 100),
-        photo_url: student.photoUrl || null,
-        documents: student.documents ?? [],
-      },
-      { onConflict: 'roll_number' }
-    );
+    const cloudRollNumber =
+      student.cloudKey ||
+      buildCloudScopeKey(
+        student.rollNo,
+        student.schoolName,
+        student.sourceEmail,
+        Boolean(options?.isPrimaryOwner)
+      );
+    const baseRow = {
+      name: student.name?.trim() || 'Student',
+      roll_number: cloudRollNumber,
+      grade: student.grade?.trim() || 'Grade 1',
+      section: student.section?.trim() || 'A',
+      guardian: student.guardian?.trim() || 'Parent / Guardian',
+      phone: student.phone?.trim() || 'N/A',
+      address: student.address?.trim() || 'N/A',
+      fee_status: mapStudentFeeStatusToDb(student.feeStatus),
+      attendance_percentage: Math.round(student.attendancePct ?? 100),
+      photo_url: student.photoUrl || null,
+      documents: encodeStudentDocumentsForDb(
+        student.documents,
+        student.schoolName,
+        student.sourceEmail
+      ),
+    };
+
+    if (studentsTableSupportsSchoolName) {
+      const { error } = await supabase
+        .from('students')
+        .upsert(
+          { ...baseRow, school_name: student.schoolName?.trim() || '' },
+          { onConflict: 'roll_number' }
+        );
+      if (!error) return;
+      if (!isMissingColumnError(error, 'school_name')) {
+        console.error('[Supabase] student upsert error:', error.message);
+        return;
+      }
+      studentsTableSupportsSchoolName = false;
+    }
+
+    const { error } = await supabase
+      .from('students')
+      .upsert(baseRow, { onConflict: 'roll_number' });
     if (error) console.error('[Supabase] student upsert error:', error.message);
   } catch (err) {
     console.error('[Supabase] student sync error:', err);
   }
 }
 
-export async function deleteStudentFromSupabase(rollNo?: string, id?: string): Promise<void> {
+export async function deleteStudentFromSupabase(
+  rollNo?: string,
+  id?: string,
+  cloudKey?: string
+): Promise<void> {
   try {
-    if (rollNo) {
-      await supabase.from('students').delete().eq('roll_number', rollNo);
+    const targetRoll = cloudKey || rollNo;
+    if (targetRoll) {
+      await supabase.from('students').delete().eq('roll_number', targetRoll);
     } else if (isUuid(id)) {
       await supabase.from('students').delete().eq('id', id!);
     }
@@ -289,21 +456,59 @@ export async function deleteStudentFromSupabase(rollNo?: string, id?: string): P
   }
 }
 
-export async function syncTeacherToSupabase(teacher: TeacherRecord): Promise<void> {
+export async function syncTeacherToSupabase(
+  teacher: TeacherRecord,
+  options?: { isPrimaryOwner?: boolean }
+): Promise<void> {
   try {
+    const cloudEmployeeId =
+      teacher.cloudKey ||
+      buildCloudScopeKey(
+        teacher.employeeId,
+        teacher.schoolName,
+        teacher.sourceEmail,
+        Boolean(options?.isPrimaryOwner)
+      );
+    const cleanDesignation =
+      decodeTeacherDesignationMeta(teacher.designation).designation || 'Teacher';
+    const baseRow = {
+      employee_id: cloudEmployeeId,
+      name: teacher.name?.trim() || 'Teacher',
+      subject: teacher.subject?.trim() || 'General',
+      department: teacher.department?.trim() || teacher.subject?.trim() || 'General',
+      classes_assigned: teacher.classesAssigned?.trim() || 'General',
+      email: teacher.email?.trim() || 'staff@school.edu.pk',
+      phone: teacher.phone?.trim() || 'N/A',
+      status: teacher.status,
+      monthly_salary: Number(teacher.monthlySalary) || 0,
+      photo_url: teacher.photoUrl || null,
+    };
+
+    if (teachersTableSupportsSchoolName) {
+      const { error } = await supabase.from('teachers').upsert(
+        {
+          ...baseRow,
+          designation: cleanDesignation,
+          school_name: teacher.schoolName?.trim() || '',
+        },
+        { onConflict: 'employee_id' }
+      );
+      if (!error) return;
+      if (!isMissingColumnError(error, 'school_name')) {
+        console.error('[Supabase] teacher upsert error:', error.message);
+        return;
+      }
+      teachersTableSupportsSchoolName = false;
+    }
+
     const { error } = await supabase.from('teachers').upsert(
       {
-        employee_id: teacher.employeeId,
-        name: teacher.name,
-        designation: teacher.designation || 'Teacher',
-        subject: teacher.subject,
-        department: teacher.department,
-        classes_assigned: teacher.classesAssigned,
-        email: teacher.email,
-        phone: teacher.phone,
-        status: teacher.status,
-        monthly_salary: Number(teacher.monthlySalary) || 0,
-        photo_url: teacher.photoUrl || null,
+        ...baseRow,
+        designation: encodeTeacherDesignationWithMeta(
+          cleanDesignation,
+          teacher.schoolName,
+          teacher.sourceEmail
+        ),
       },
       { onConflict: 'employee_id' }
     );
@@ -315,11 +520,13 @@ export async function syncTeacherToSupabase(teacher: TeacherRecord): Promise<voi
 
 export async function deleteTeacherFromSupabase(
   employeeId?: string,
-  teacherId?: string
+  teacherId?: string,
+  cloudKey?: string
 ): Promise<void> {
   try {
-    if (employeeId) {
-      await supabase.from('teachers').delete().eq('employee_id', employeeId);
+    const targetEmployeeId = cloudKey || employeeId;
+    if (targetEmployeeId) {
+      await supabase.from('teachers').delete().eq('employee_id', targetEmployeeId);
     } else if (isUuid(teacherId)) {
       await supabase.from('teachers').delete().eq('id', teacherId!);
     }
@@ -787,47 +994,109 @@ export async function pushFullStateToSupabase(
       }
     }
     if (state.students.length > 0) {
-      const { error } = await supabase.from('students').upsert(
-        state.students.map((s) => ({
-          name: s.name,
-          roll_number: s.rollNo,
-          grade: s.grade,
-          section: s.section,
-          guardian: s.guardian,
-          phone: s.phone,
-          address: s.address,
+      const ownerSchool = state.settings.schoolName?.trim() || '';
+      const studentRows = state.students.map((s) => {
+        const stuSchool = s.schoolName?.trim() || ownerSchool;
+        const isPrimaryMatch =
+          !s.cloudKey?.includes('@@') &&
+          (!ownerSchool || stuSchool.toLowerCase() === ownerSchool.toLowerCase());
+        return {
+          name: s.name?.trim() || 'Student',
+          roll_number:
+            s.cloudKey || buildCloudScopeKey(s.rollNo, stuSchool, s.sourceEmail, isPrimaryMatch),
+          grade: s.grade?.trim() || 'Grade 1',
+          section: s.section?.trim() || 'A',
+          guardian: s.guardian?.trim() || 'Parent / Guardian',
+          phone: s.phone?.trim() || 'N/A',
+          address: s.address?.trim() || 'N/A',
           fee_status: mapStudentFeeStatusToDb(s.feeStatus),
           attendance_percentage: Math.round(s.attendancePct ?? 100),
           photo_url: s.photoUrl || null,
-          documents: s.documents ?? [],
-        })),
-        { onConflict: 'roll_number' }
-      );
-      if (error) {
-        console.error('[Supabase] bulk students upsert error:', error.message);
-        return { ok: false, error: error.message };
+          documents: encodeStudentDocumentsForDb(s.documents, stuSchool, s.sourceEmail),
+        };
+      });
+
+      let bulkStuError: { code?: string; message?: string } | null = null;
+      if (studentsTableSupportsSchoolName) {
+        const res = await supabase.from('students').upsert(
+          studentRows.map((row, idx) => ({
+            ...row,
+            school_name: state.students[idx]?.schoolName?.trim() || ownerSchool,
+          })),
+          { onConflict: 'roll_number' }
+        );
+        bulkStuError = res.error;
+        if (isMissingColumnError(bulkStuError, 'school_name')) {
+          studentsTableSupportsSchoolName = false;
+          const retry = await supabase
+            .from('students')
+            .upsert(studentRows, { onConflict: 'roll_number' });
+          bulkStuError = retry.error;
+        }
+      } else {
+        const res = await supabase
+          .from('students')
+          .upsert(studentRows, { onConflict: 'roll_number' });
+        bulkStuError = res.error;
+      }
+
+      if (bulkStuError) {
+        console.error('[Supabase] bulk students upsert error:', bulkStuError.message);
+        return { ok: false, error: bulkStuError.message || 'Failed to sync students.' };
       }
     }
     if (state.teachers.length > 0) {
-      const { error } = await supabase.from('teachers').upsert(
-        state.teachers.map((t) => ({
-          employee_id: t.employeeId,
-          name: t.name,
-          designation: t.designation || 'Teacher',
-          subject: t.subject,
-          department: t.department,
-          classes_assigned: t.classesAssigned,
-          email: t.email,
-          phone: t.phone,
-          status: t.status,
-          monthly_salary: Number(t.monthlySalary) || 0,
-          photo_url: t.photoUrl || null,
-        })),
-        { onConflict: 'employee_id' }
-      );
-      if (error) {
-        console.error('[Supabase] bulk teachers upsert error:', error.message);
-        return { ok: false, error: error.message };
+      const ownerSchool = state.settings.schoolName?.trim() || '';
+      const buildTeacherRows = (includeSchoolCol: boolean) =>
+        state.teachers.map((t) => {
+          const tchSchool = t.schoolName?.trim() || ownerSchool;
+          const isPrimaryMatch =
+            !t.cloudKey?.includes('@@') &&
+            (!ownerSchool || tchSchool.toLowerCase() === ownerSchool.toLowerCase());
+          const cleanDesig = decodeTeacherDesignationMeta(t.designation).designation || 'Teacher';
+          const row = {
+            employee_id:
+              t.cloudKey ||
+              buildCloudScopeKey(t.employeeId, tchSchool, t.sourceEmail, isPrimaryMatch),
+            name: t.name?.trim() || 'Teacher',
+            designation: includeSchoolCol
+              ? cleanDesig
+              : encodeTeacherDesignationWithMeta(cleanDesig, tchSchool, t.sourceEmail),
+            subject: t.subject?.trim() || 'General',
+            department: t.department?.trim() || t.subject?.trim() || 'General',
+            classes_assigned: t.classesAssigned?.trim() || 'General',
+            email: t.email?.trim() || 'staff@school.edu.pk',
+            phone: t.phone?.trim() || 'N/A',
+            status: t.status,
+            monthly_salary: Number(t.monthlySalary) || 0,
+            photo_url: t.photoUrl || null,
+          };
+          return includeSchoolCol ? { ...row, school_name: tchSchool } : row;
+        });
+
+      let bulkTchError: { code?: string; message?: string } | null = null;
+      if (teachersTableSupportsSchoolName) {
+        const res = await supabase
+          .from('teachers')
+          .upsert(buildTeacherRows(true), { onConflict: 'employee_id' });
+        bulkTchError = res.error;
+        if (isMissingColumnError(bulkTchError, 'school_name')) {
+          teachersTableSupportsSchoolName = false;
+          const retry = await supabase
+            .from('teachers')
+            .upsert(buildTeacherRows(false), { onConflict: 'employee_id' });
+          bulkTchError = retry.error;
+        }
+      } else {
+        const res = await supabase
+          .from('teachers')
+          .upsert(buildTeacherRows(false), { onConflict: 'employee_id' });
+        bulkTchError = res.error;
+      }
+
+      if (bulkTchError) {
+        console.error('[Supabase] bulk teachers upsert error:', bulkTchError.message);
+        return { ok: false, error: bulkTchError.message || 'Failed to sync teachers.' };
       }
     }
     if (state.teacherAttendance.length > 0) {
@@ -932,6 +1201,137 @@ function normalizeDocumentsFromDb(rawDocs: unknown): StudentDocument[] {
   return [];
 }
 
+function extractStudentMetaAndDocs(rawDocs: unknown): {
+  documents: StudentDocument[];
+  schoolName: string;
+  sourceEmail: string;
+} {
+  const normalized = normalizeDocumentsFromDb(rawDocs);
+  let schoolName = '';
+  let sourceEmail = '';
+  const visibleDocs: StudentDocument[] = [];
+  for (const doc of normalized) {
+    if (doc && doc.id === STUDENT_META_DOC_ID) {
+      schoolName = String(doc.title ?? '').trim();
+      sourceEmail = String(doc.updatedAt ?? '').trim().toLowerCase();
+    } else if (doc) {
+      visibleDocs.push(doc);
+    }
+  }
+  return {
+    documents: visibleDocs,
+    schoolName,
+    sourceEmail,
+  };
+}
+
+function mapStudentRowFromDb(
+  s: Record<string, unknown>,
+  fallbackSchoolName = ''
+): StudentRecord {
+  const parsedId = parseCloudScopeKey(String(s.roll_number ?? ''));
+  const { documents, schoolName: metaSchoolName, sourceEmail } = extractStudentMetaAndDocs(
+    s.documents
+  );
+  const colSchoolName = typeof s.school_name === 'string' ? s.school_name.trim() : '';
+  const resolvedSchool = colSchoolName || metaSchoolName || fallbackSchoolName;
+
+  return {
+    id: String(s.id ?? ''),
+    rollNo: parsedId.displayId,
+    cloudKey: parsedId.cloudKey || undefined,
+    name: String(s.name ?? 'Student'),
+    grade: String(s.grade ?? 'Grade 1'),
+    section: String(s.section ?? 'A'),
+    guardian: String(s.guardian ?? ''),
+    phone: String(s.phone ?? ''),
+    address: String(s.address ?? ''),
+    attendancePct: Number(s.attendance_percentage ?? 100),
+    feeStatus: (s.fee_status as StudentRecord['feeStatus']) || 'Paid',
+    status: 'Active',
+    schoolName: resolvedSchool || undefined,
+    sourceEmail: sourceEmail || undefined,
+    photoUrl: (typeof s.photo_url === 'string' && s.photo_url) || undefined,
+    documents,
+  };
+}
+
+function mapTeacherRowFromDb(
+  t: Record<string, unknown>,
+  fallbackSchoolName = ''
+): TeacherRecord {
+  const parsedId = parseCloudScopeKey(String(t.employee_id ?? ''));
+  const decodedDesig = decodeTeacherDesignationMeta(
+    typeof t.designation === 'string' ? t.designation : ''
+  );
+  const colSchoolName = typeof t.school_name === 'string' ? t.school_name.trim() : '';
+  const resolvedSchool = colSchoolName || decodedDesig.schoolName || fallbackSchoolName;
+
+  return {
+    id: String(t.id ?? ''),
+    employeeId: parsedId.displayId,
+    cloudKey: parsedId.cloudKey || undefined,
+    name: String(t.name ?? 'Teacher'),
+    designation: decodedDesig.designation || undefined,
+    subject: String(t.subject ?? ''),
+    department: String(t.department ?? ''),
+    classesAssigned: String(t.classes_assigned ?? ''),
+    email: String(t.email ?? ''),
+    phone: String(t.phone ?? ''),
+    status: (t.status as TeacherRecord['status']) || 'Active',
+    monthlySalary: Number(t.monthly_salary ?? 55000),
+    schoolName: resolvedSchool || undefined,
+    sourceEmail: decodedDesig.sourceEmail || undefined,
+    photoUrl: (typeof t.photo_url === 'string' && t.photo_url) || undefined,
+  };
+}
+
+function belongsToPrimarySchool(
+  record: { schoolName?: string; sourceEmail?: string; cloudKey?: string },
+  ownerSchoolName: string,
+  ownerEmail: string
+): boolean {
+  const rowSchool = (record.schoolName || '').trim().toLowerCase();
+  const rowEmail = (record.sourceEmail || '').trim().toLowerCase();
+  const cleanOwnerSchool = ownerSchoolName.trim().toLowerCase();
+  const cleanOwnerEmail = ownerEmail.trim().toLowerCase();
+
+  if (rowEmail && cleanOwnerEmail) {
+    return rowEmail === cleanOwnerEmail;
+  }
+  if (rowSchool && cleanOwnerSchool) {
+    return rowSchool === cleanOwnerSchool;
+  }
+  return !record.cloudKey?.includes('@@');
+}
+
+export async function fetchAllSchoolsPeopleFromSupabase(): Promise<{
+  students: StudentRecord[];
+  teachers: TeacherRecord[];
+}> {
+  try {
+    const [settingsRes, studentsRes, teachersRes] = await Promise.all([
+      supabase.from('school_settings').select('school_name').limit(1).maybeSingle(),
+      supabase.from('students').select('*').order('created_at', { ascending: false }),
+      supabase.from('teachers').select('*').order('created_at', { ascending: false }),
+    ]);
+
+    const fallbackSchool = String(settingsRes.data?.school_name || '').trim();
+    const students = (studentsRes.data ?? [])
+      .filter((s): s is Record<string, unknown> => Boolean(s))
+      .map((s) => mapStudentRowFromDb(s, fallbackSchool));
+
+    const teachers = (teachersRes.data ?? [])
+      .filter((t): t is Record<string, unknown> => Boolean(t))
+      .map((t) => mapTeacherRowFromDb(t, fallbackSchool));
+
+    return { students, teachers };
+  } catch (err) {
+    console.error('[Supabase] fetch all schools directory error:', err);
+    return { students: [], teachers: [] };
+  }
+}
+
 export async function fetchSchoolSnapshotFromSupabase(): Promise<Partial<SchoolState> | null> {
   try {
     const [
@@ -966,10 +1366,25 @@ export async function fetchSchoolSnapshotFromSupabase(): Promise<Partial<SchoolS
       supabase.from('timetable_slots').select('*').order('created_at', { ascending: true }),
     ]);
 
+    const ownerSchoolName = settingsRes.data?.school_name || 'Fsd Public School';
+    const ownerEmail = String(settingsRes.data?.contact_email || '').trim().toLowerCase();
+
+    const mappedStudents = (studentsRes.data ?? [])
+      .filter((s): s is Record<string, unknown> => Boolean(s))
+      .map((s) => mapStudentRowFromDb(s, ''))
+      .filter((s) => belongsToPrimarySchool(s, ownerSchoolName, ownerEmail))
+      .map((s) => ({ ...s, schoolName: s.schoolName || ownerSchoolName }));
+
+    const mappedTeachers = (teachersRes.data ?? [])
+      .filter((t): t is Record<string, unknown> => Boolean(t))
+      .map((t) => mapTeacherRowFromDb(t, ''))
+      .filter((t) => belongsToPrimarySchool(t, ownerSchoolName, ownerEmail))
+      .map((t) => ({ ...t, schoolName: t.schoolName || ownerSchoolName }));
+
     const hasAnyDbData =
       Boolean(settingsRes.data) ||
-      (studentsRes.data?.length ?? 0) > 0 ||
-      (teachersRes.data?.length ?? 0) > 0 ||
+      mappedStudents.length > 0 ||
+      mappedTeachers.length > 0 ||
       (classesRes.data?.length ?? 0) > 0 ||
       (teacherAttRes.data?.length ?? 0) > 0 ||
       (feesRes.data?.length ?? 0) > 0 ||
@@ -983,7 +1398,7 @@ export async function fetchSchoolSnapshotFromSupabase(): Promise<Partial<SchoolS
 
     if (settingsRes.data) {
       partial.settings = {
-        schoolName: settingsRes.data.school_name || 'Fsd Public School',
+        schoolName: ownerSchoolName,
         schoolLogoUrl: settingsRes.data.school_logo_url || '',
         isRegistered: Boolean(settingsRes.data.is_registered),
         academicYear: settingsRes.data.academic_year || '2025–2026',
@@ -1006,43 +1421,12 @@ export async function fetchSchoolSnapshotFromSupabase(): Promise<Partial<SchoolS
         }));
     }
 
-    if (studentsRes.data && studentsRes.data.length > 0) {
-      partial.students = studentsRes.data
-        .filter((s) => Boolean(s))
-        .map((s) => ({
-          id: String(s.id ?? ''),
-          rollNo: String(s.roll_number ?? ''),
-          name: String(s.name ?? 'Student'),
-          grade: String(s.grade ?? 'Grade 1'),
-          section: String(s.section ?? 'A'),
-          guardian: String(s.guardian ?? ''),
-          phone: String(s.phone ?? ''),
-          address: String(s.address ?? ''),
-          attendancePct: Number(s.attendance_percentage ?? 100),
-          feeStatus: (s.fee_status as StudentRecord['feeStatus']) || 'Paid',
-          status: 'Active',
-          photoUrl: s.photo_url || undefined,
-          documents: normalizeDocumentsFromDb(s.documents),
-        }));
+    if (mappedStudents.length > 0) {
+      partial.students = mappedStudents;
     }
 
-    if (teachersRes.data && teachersRes.data.length > 0) {
-      partial.teachers = teachersRes.data
-        .filter((t) => Boolean(t))
-        .map((t) => ({
-          id: String(t.id ?? ''),
-          employeeId: String(t.employee_id ?? ''),
-          name: String(t.name ?? 'Teacher'),
-          designation: t.designation || undefined,
-          subject: String(t.subject ?? ''),
-          department: String(t.department ?? ''),
-          classesAssigned: String(t.classes_assigned ?? ''),
-          email: String(t.email ?? ''),
-          phone: String(t.phone ?? ''),
-          status: (t.status as TeacherRecord['status']) || 'Active',
-          monthlySalary: Number(t.monthly_salary ?? 55000),
-          photoUrl: t.photo_url || undefined,
-        }));
+    if (mappedTeachers.length > 0) {
+      partial.teachers = mappedTeachers;
     }
 
     if (teacherAttRes.data && teacherAttRes.data.length > 0) {

@@ -297,7 +297,7 @@ function AdminPanelContent() {
     refreshStore,
     syncNowToSupabase,
     importFullState,
-  } = useSchoolStore(adminSession?.email);
+  } = useSchoolStore(adminSession?.email, { includeAllSchoolsDirectory: true });
 
   const loadPortalUsers = useCallback(async () => {
     setUsersLoading(true);
@@ -1261,14 +1261,16 @@ function AdminPanelContent() {
                           (s) =>
                             s.name.toLowerCase().includes(q) ||
                             s.rollNo.toLowerCase().includes(q) ||
-                            s.grade.toLowerCase().includes(q)
+                            s.grade.toLowerCase().includes(q) ||
+                            (s.schoolName || '').toLowerCase().includes(q)
                         )
                         .slice(0, 4);
                       const matchedTeachers = state.teachers
                         .filter(
                           (tch) =>
                             tch.name.toLowerCase().includes(q) ||
-                            tch.subject.toLowerCase().includes(q)
+                            tch.subject.toLowerCase().includes(q) ||
+                            (tch.schoolName || '').toLowerCase().includes(q)
                         )
                         .slice(0, 3);
 
@@ -1297,7 +1299,7 @@ function AdminPanelContent() {
                                 {stu.name}
                               </span>
                               <span className="text-[11px] text-slate-500 whitespace-nowrap">
-                                {stu.grade} · {stu.rollNo}
+                                {stu.schoolName ? `${stu.schoolName} · ` : ''}{stu.grade} · {stu.rollNo}
                               </span>
                             </button>
                           ))}
@@ -1316,7 +1318,7 @@ function AdminPanelContent() {
                                 {tch.name}
                               </span>
                               <span className="text-[11px] text-[#1D599F] whitespace-nowrap">
-                                Teacher · {tch.subject}
+                                {tch.schoolName ? `${tch.schoolName} · ` : ''}Teacher · {tch.subject}
                               </span>
                             </button>
                           ))}
