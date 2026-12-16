@@ -27,19 +27,33 @@ import {
 } from '../../../lib/aiSession';
 import { getKarachiDateString, getKarachiMonthYear } from '../../../utils/dateKarachi';
 
+export const dynamic = 'force-dynamic';
+
 interface ChatMessageInput {
   role: 'user' | 'assistant';
   text: string;
 }
 
 function resolveServerGeminiApiKey(): string {
-  return (
-    process.env.GEMINI_API_KEY ||
-    process.env.GOOGLE_API_KEY ||
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-    process.env.API_KEY ||
-    ''
-  ).trim();
+  const serverEnv = process.env;
+  const candidateKeys = [
+    'GEMINI_API_KEY',
+    'GOOGLE_API_KEY',
+    'GOOGLE_GENERATIVE_AI_API_KEY',
+    'GOOGLE_GEMINI_API_KEY',
+    'API_KEY',
+    'GEMINI_KEY',
+  ];
+  for (const keyName of candidateKeys) {
+    const raw = serverEnv[keyName];
+    if (typeof raw === 'string') {
+      const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
+      if (cleaned && cleaned !== 'MY_GEMINI_API_KEY') {
+        return cleaned;
+      }
+    }
+  }
+  return '';
 }
 
 const TOOL_DECLARATIONS: FunctionDeclaration[] = [
