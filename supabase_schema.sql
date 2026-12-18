@@ -265,3 +265,23 @@ CREATE POLICY "Allow public access on exam_marks" ON public.exam_marks FOR ALL T
 CREATE POLICY "Allow public access on library_books" ON public.library_books FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Allow public access on announcements" ON public.announcements FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Allow public access on timetable_slots" ON public.timetable_slots FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+-- 16. AI Chat Records Table (Cross-School Audit Log for Admin Panel)
+CREATE TABLE IF NOT EXISTS public.ai_chat_records (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    school_name TEXT NOT NULL DEFAULT 'School',
+    user_name TEXT NOT NULL DEFAULT 'Portal User',
+    user_email TEXT NOT NULL DEFAULT 'guest',
+    user_role TEXT NOT NULL DEFAULT 'admin',
+    portal_mode TEXT NOT NULL DEFAULT 'portal',
+    prompt TEXT NOT NULL,
+    reply TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'completed',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW())
+);
+
+ALTER TABLE public.ai_chat_records ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public access on ai_chat_records" ON public.ai_chat_records;
+CREATE POLICY "Allow public access on ai_chat_records" ON public.ai_chat_records FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+

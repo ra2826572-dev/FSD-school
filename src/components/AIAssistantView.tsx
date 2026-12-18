@@ -20,7 +20,17 @@ import {
 } from 'lucide-react';
 import { formatPKR } from '../data/initialSchoolData';
 import type { AIReportPayload, AIReportType } from '../lib/aiSchoolEngine';
-import type { SchoolAIConfig, SchoolSettings, SchoolState, UserRole } from '../types/school';
+import {
+  saveAiChatRecordLocally,
+  syncAiChatRecordToSupabase,
+} from '../lib/supabaseSync';
+import type {
+  AIChatRecord,
+  SchoolAIConfig,
+  SchoolSettings,
+  SchoolState,
+  UserRole,
+} from '../types/school';
 import { getKarachiDateString, getKarachiMonthYear } from '../utils/dateKarachi';
 
 interface AIAssistantViewProps {
@@ -540,6 +550,27 @@ export function AIAssistantView({
     return response;
   };
 
+  const persistChatAuditRecord = useCallback(
+    (promptText: string, replyText: string, status: 'completed' | 'error') => {
+      const record: AIChatRecord = {
+        id: `chatlog-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        sessionId: activeSessionId || 'default',
+        schoolName,
+        userName: userName?.trim() || 'Portal User',
+        userEmail: userEmail?.trim().toLowerCase() || 'guest',
+        userRole,
+        portalMode,
+        prompt: promptText,
+        reply: replyText,
+        status,
+        createdAt: new Date().toISOString(),
+      };
+      saveAiChatRecordLocally(record);
+      void syncAiChatRecordToSupabase(record);
+    },
+    [activeSessionId, portalMode, schoolName, userEmail, userName, userRole]
+  );
+
   const handleSend = async (overrideText?: string) => {
     const clean = (overrideText ?? inputText).trim();
     if (!clean || isLoading) return;
@@ -578,6 +609,7 @@ export function AIAssistantView({
       if (!response.ok || (!data.reply && !data.report)) {
         const errText = data.error || 'Unable to get a response from AI Assistant.';
         setErrorMsg(errText);
+        persistChatAuditRecord(clean, errText, 'error');
         onNotify('error', errText);
         return;
       }
@@ -587,18 +619,21 @@ export function AIAssistantView({
         minute: '2-digit',
       });
 
+      const finalReplyText = data.reply || 'Report generated below.';
       const assistantMsg: AssistantMessage = {
         id: `msg-${Date.now()}-a`,
         role: 'assistant',
-        text: data.reply || 'Report generated below.',
+        text: finalReplyText,
         timestamp: replyTime,
         report: data.report,
       };
 
       updateActiveSessionMessages((prev) => [...prev, assistantMsg]);
+      persistChatAuditRecord(clean, finalReplyText, 'completed');
     } catch {
       const fallbackErr = 'Network error while contacting AI Assistant. Please try again.';
       setErrorMsg(fallbackErr);
+      persistChatAuditRecord(clean, fallbackErr, 'error');
       onNotify('error', fallbackErr);
     } finally {
       setIsLoading(false);
@@ -647,6 +682,7 @@ export function AIAssistantView({
       if (!response.ok || !data.report) {
         const errText = data.error || 'Could not generate report.';
         setErrorMsg(errText);
+        persistChatAuditRecord(userMessage.text, errText, 'error');
         onNotify('error', errText);
         return;
       }
@@ -656,22 +692,25 @@ export function AIAssistantView({
         minute: '2-digit',
       });
 
+      const finalReportReply =
+        data.reply || `Generated **${data.report!.title}** from verified school records.`;
+
       updateActiveSessionMessages((prev) => [
         ...prev,
         {
           id: `msg-${Date.now()}-a`,
           role: 'assistant',
-          text:
-            data.reply ||
-            `Generated **${data.report!.title}** from verified school records.`,
+          text: finalReportReply,
           timestamp: replyTime,
           report: data.report,
         },
       ]);
+      persistChatAuditRecord(userMessage.text, finalReportReply, 'completed');
       onNotify('success', `${data.report.title} ready for PDF download.`);
     } catch {
       const errText = 'Network error while generating report.';
       setErrorMsg(errText);
+      persistChatAuditRecord(userMessage.text, errText, 'error');
       onNotify('error', errText);
     } finally {
       setIsLoading(false);

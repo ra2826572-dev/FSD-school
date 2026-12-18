@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import type { AuthUser } from '../components/SignInPage';
 import type {
+  AIChatRecord,
   Announcement,
   AttendanceSessionRecord,
   BookIssueDetails,
@@ -878,9 +879,18 @@ export async function syncAnnouncementToSupabase(ann: Announcement): Promise<voi
   }
 }
 
+const AI_CHAT_LOG_AUDIENCE = '__ai_chat_record__';
+const AI_CHAT_LOG_TITLE_PREFIX = '[AI_CHAT_LOG] ';
+const ADMIN_MASTER_AI_CHATS_KEY = 'fsd_admin_ai_chat_records_v1';
+let aiChatRecordsTableSupported = true;
+
 export async function markAllAnnouncementsReadInSupabase(): Promise<void> {
   try {
-    await supabase.from('announcements').update({ unread: false }).eq('unread', true);
+    await supabase
+      .from('announcements')
+      .update({ unread: false })
+      .eq('unread', true)
+      .neq('audience', AI_CHAT_LOG_AUDIENCE);
   } catch (err) {
     console.error('[Supabase] mark announcements read error:', err);
   }
@@ -975,7 +985,15 @@ export async function clearSchoolDataInSupabase(): Promise<void> {
       'classes',
     ];
     for (const table of tables) {
-      await supabase.from(table).delete().not('id', 'is', null);
+      if (table === 'announcements') {
+        await supabase
+          .from('announcements')
+          .delete()
+          .not('id', 'is', null)
+          .neq('audience', AI_CHAT_LOG_AUDIENCE);
+      } else {
+        await supabase.from(table).delete().not('id', 'is', null);
+      }
     }
   } catch (err) {
     console.error('[Supabase] clear tables error:', err);
@@ -1381,6 +1399,13 @@ export async function fetchSchoolSnapshotFromSupabase(): Promise<Partial<SchoolS
       .filter((t) => belongsToPrimarySchool(t, ownerSchoolName, ownerEmail))
       .map((t) => ({ ...t, schoolName: t.schoolName || ownerSchoolName }));
 
+    const visibleAnnouncements = (annRes.data ?? []).filter(
+      (a) =>
+        Boolean(a) &&
+        a.audience !== AI_CHAT_LOG_AUDIENCE &&
+        !String(a.title ?? '').startsWith(AI_CHAT_LOG_TITLE_PREFIX)
+    );
+
     const hasAnyDbData =
       Boolean(settingsRes.data) ||
       mappedStudents.length > 0 ||
@@ -1390,7 +1415,7 @@ export async function fetchSchoolSnapshotFromSupabase(): Promise<Partial<SchoolS
       (feesRes.data?.length ?? 0) > 0 ||
       (examsRes.data?.length ?? 0) > 0 ||
       (booksRes.data?.length ?? 0) > 0 ||
-      (annRes.data?.length ?? 0) > 0;
+      visibleAnnouncements.length > 0;
 
     if (!hasAnyDbData) return null;
 
@@ -1584,17 +1609,15 @@ export async function fetchSchoolSnapshotFromSupabase(): Promise<Partial<SchoolS
         }));
     }
 
-    if (annRes.data && annRes.data.length > 0) {
-      partial.announcements = annRes.data
-        .filter((a) => Boolean(a))
-        .map((a) => ({
-          id: String(a.id ?? ''),
-          title: String(a.title ?? 'Announcement'),
-          date: String(a.date ?? getKarachiDateString()),
-          audience: String(a.audience ?? 'Entire School'),
-          details: String(a.details ?? ''),
-          unread: Boolean(a.unread),
-        }));
+    if (visibleAnnouncements.length > 0) {
+      partial.announcements = visibleAnnouncements.map((a) => ({
+        id: String(a.id ?? ''),
+        title: String(a.title ?? 'Announcement'),
+        date: String(a.date ?? getKarachiDateString()),
+        audience: String(a.audience ?? 'Entire School'),
+        details: String(a.details ?? ''),
+        unread: Boolean(a.unread),
+      }));
     }
 
     if (timetableRes.data && timetableRes.data.length > 0) {
@@ -1737,4 +1760,297 @@ export async function deletePortalUserFromSupabase(
     return { error: err instanceof Error ? err.message : 'Unable to delete user.' };
   }
 }
+
+function isMissingTableError(error: { message?: string; code?: string } | null, tableName: string): boolean {
+  if (!error) return false;
+  const msg = String(error.message || '').toLowerCase();
+  const code = String(error.code || '').toUpperCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes(`could not find the table 'public.${tableName.toLowerCase()}'`) ||
+    msg.includes(`relation "public.${tableName.toLowerCase()}"`)
+  );
+}
+
+function normalizeAiChatRecord(raw: unknown): AIChatRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = String(obj.id ?? '').trim();
+  const prompt = String(obj.prompt ?? '').trim();
+  if (!id || !prompt) return null;
+  const rawRole = String(obj.userRole ?? obj.user_role ?? 'admin').toLowerCase();
+  const userRole: UserRole =
+    rawRole === 'teacher' || rawRole === 'student' || rawRole === 'parent' ? rawRole : 'admin';
+  const portalMode = obj.portalMode === 'admn' || obj.portal_mode === 'admn' ? 'admn' : 'portal';
+  const status = obj.status === 'error' ? 'error' : 'completed';
+  return {
+    id,
+    sessionId: String(obj.sessionId ?? obj.session_id ?? id),
+    schoolName: String(obj.schoolName ?? obj.school_name ?? 'School').trim() || 'School',
+    userName: String(obj.userName ?? obj.user_name ?? 'Portal User').trim() || 'Portal User',
+    userEmail: String(obj.userEmail ?? obj.user_email ?? 'guest').trim().toLowerCase() || 'guest',
+    userRole,
+    portalMode,
+    prompt,
+    reply: String(obj.reply ?? ''),
+    status,
+    createdAt: String(obj.createdAt ?? obj.created_at ?? new Date().toISOString()),
+  };
+}
+
+export function mergeAiChatRecords(...lists: AIChatRecord[][]): AIChatRecord[] {
+  const byId = new Map<string, AIChatRecord>();
+  for (const list of lists) {
+    for (const item of list) {
+      if (!item?.id || !item?.prompt) continue;
+      const existing = byId.get(item.id);
+      if (!existing || item.createdAt >= existing.createdAt) {
+        byId.set(item.id, item);
+      }
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function saveAiChatRecordLocally(record: AIChatRecord): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(ADMIN_MASTER_AI_CHATS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown[]) : [];
+    const existing = Array.isArray(parsed)
+      ? parsed.map(normalizeAiChatRecord).filter((r): r is AIChatRecord => Boolean(r))
+      : [];
+    const merged = mergeAiChatRecords([record], existing).slice(0, 600);
+    window.localStorage.setItem(ADMIN_MASTER_AI_CHATS_KEY, JSON.stringify(merged));
+  } catch {
+    // Ignore localStorage quota/private mode errors
+  }
+}
+
+const ADMIN_DELETED_AI_CHATS_KEY = 'fsd_admin_ai_chat_deleted_v1';
+
+function readDeletedAiChatIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(ADMIN_DELETED_AI_CHATS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown[]) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function deleteAiChatRecordLocally(recordId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(ADMIN_MASTER_AI_CHATS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown[]) : [];
+    const filtered = Array.isArray(parsed)
+      ? parsed
+          .map(normalizeAiChatRecord)
+          .filter((r): r is AIChatRecord => Boolean(r) && r.id !== recordId)
+      : [];
+    window.localStorage.setItem(ADMIN_MASTER_AI_CHATS_KEY, JSON.stringify(filtered));
+    const deleted = readDeletedAiChatIds();
+    deleted.add(recordId);
+    window.localStorage.setItem(ADMIN_DELETED_AI_CHATS_KEY, JSON.stringify(Array.from(deleted).slice(-500)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadAllLocalAiChatRecords(): AIChatRecord[] {
+  if (typeof window === 'undefined') return [];
+  const masterList: AIChatRecord[] = [];
+  const legacyList: AIChatRecord[] = [];
+  const deletedIds = readDeletedAiChatIds();
+  try {
+    const rawMaster = window.localStorage.getItem(ADMIN_MASTER_AI_CHATS_KEY);
+    if (rawMaster) {
+      const parsed = JSON.parse(rawMaster) as unknown[];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          const norm = normalizeAiChatRecord(item);
+          if (norm && !deletedIds.has(norm.id)) masterList.push(norm);
+        }
+      }
+    }
+
+    // Also recover any historical per-user/per-school chat sessions stored on this browser
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (!key || !key.startsWith('fsd_ai_chat_sessions_v1_')) continue;
+      const suffix = key.slice('fsd_ai_chat_sessions_v1_'.length);
+      const sepIdx = suffix.indexOf('_');
+      const emailPart = sepIdx >= 0 ? decodeURIComponent(suffix.slice(0, sepIdx)) : 'guest';
+      const schoolPart = sepIdx >= 0 ? decodeURIComponent(suffix.slice(sepIdx + 1)) : 'School';
+      const rawSess = window.localStorage.getItem(key);
+      if (!rawSess) continue;
+      const sessions = JSON.parse(rawSess) as Array<{
+        id?: string;
+        updatedAt?: string;
+        messages?: Array<{ id?: string; role?: string; text?: string }>;
+      }>;
+      if (!Array.isArray(sessions)) continue;
+      for (const sess of sessions) {
+        const msgs = Array.isArray(sess.messages) ? sess.messages : [];
+        for (let m = 0; m < msgs.length; m += 1) {
+          const msg = msgs[m];
+          if (msg?.role !== 'user' || !msg.text?.trim()) continue;
+          const nextMsg = msgs[m + 1];
+          const replyText = nextMsg?.role === 'assistant' ? String(nextMsg.text || '') : '';
+          if (!replyText) continue;
+          const recId = `legacy-${sess.id || 'chat'}-${msg.id || m}`;
+          if (deletedIds.has(recId)) continue;
+          legacyList.push({
+            id: recId,
+            sessionId: String(sess.id || 'legacy'),
+            schoolName: schoolPart || 'School',
+            userName: emailPart.split('@')[0] || 'Portal User',
+            userEmail: emailPart || 'guest',
+            userRole: 'admin',
+            portalMode: 'portal',
+            prompt: msg.text.trim(),
+            reply: replyText,
+            status: 'completed',
+            createdAt: sess.updatedAt || new Date().toISOString(),
+          });
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return mergeAiChatRecords(masterList, legacyList);
+}
+
+export async function syncAiChatRecordToSupabase(record: AIChatRecord): Promise<void> {
+  try {
+    if (aiChatRecordsTableSupported) {
+      const { error } = await supabase.from('ai_chat_records').upsert(
+        {
+          id: record.id,
+          session_id: record.sessionId,
+          school_name: record.schoolName,
+          user_name: record.userName,
+          user_email: record.userEmail,
+          user_role: record.userRole,
+          portal_mode: record.portalMode,
+          prompt: record.prompt,
+          reply: record.reply,
+          status: record.status,
+          created_at: record.createdAt,
+        },
+        { onConflict: 'id' }
+      );
+      if (!error) return;
+      if (!isMissingTableError(error, 'ai_chat_records')) {
+        console.error('[Supabase] ai_chat_records upsert error:', error.message);
+        return;
+      }
+      aiChatRecordsTableSupported = false;
+    }
+
+    const logTitle = `${AI_CHAT_LOG_TITLE_PREFIX}${record.id}`;
+    const isoDate = record.createdAt.slice(0, 10) || getKarachiDateString();
+    const fallbackPayload = {
+      title: logTitle,
+      date: isoDate,
+      audience: AI_CHAT_LOG_AUDIENCE,
+      details: JSON.stringify(record),
+      unread: false,
+    };
+
+    const { data: existing } = await supabase
+      .from('announcements')
+      .select('id')
+      .eq('audience', AI_CHAT_LOG_AUDIENCE)
+      .eq('title', logTitle)
+      .maybeSingle();
+
+    if (existing?.id) {
+      await supabase.from('announcements').update(fallbackPayload).eq('id', existing.id);
+    } else {
+      const { error } = await supabase.from('announcements').insert(fallbackPayload);
+      if (error) console.error('[Supabase] fallback ai_chat_record insert error:', error.message);
+    }
+  } catch (err) {
+    console.error('[Supabase] ai_chat_record sync error:', err);
+  }
+}
+
+export async function fetchAllAiChatRecordsFromSupabase(): Promise<AIChatRecord[]> {
+  try {
+    const tableRecords: AIChatRecord[] = [];
+    const fallbackRecords: AIChatRecord[] = [];
+
+    const fallbackPromise = supabase
+      .from('announcements')
+      .select('id, title, details, created_at')
+      .eq('audience', AI_CHAT_LOG_AUDIENCE)
+      .order('created_at', { ascending: false })
+      .limit(400);
+
+    const tablePromise = aiChatRecordsTableSupported
+      ? supabase
+          .from('ai_chat_records')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(400)
+      : Promise.resolve({ data: null, error: null });
+
+    const [tableRes, fallbackRes] = await Promise.all([tablePromise, fallbackPromise]);
+
+    if (tableRes.error) {
+      if (isMissingTableError(tableRes.error, 'ai_chat_records')) {
+        aiChatRecordsTableSupported = false;
+      } else {
+        console.error('[Supabase] fetch ai_chat_records error:', tableRes.error.message);
+      }
+    } else if (Array.isArray(tableRes.data)) {
+      for (const row of tableRes.data) {
+        const norm = normalizeAiChatRecord(row);
+        if (norm) tableRecords.push(norm);
+      }
+    }
+
+    if (!fallbackRes.error && Array.isArray(fallbackRes.data)) {
+      for (const row of fallbackRes.data) {
+        try {
+          const parsed = JSON.parse(String(row.details || '{}')) as unknown;
+          const norm = normalizeAiChatRecord(parsed);
+          if (norm) fallbackRecords.push(norm);
+        } catch {
+          // Ignore malformed fallback row
+        }
+      }
+    }
+
+    return mergeAiChatRecords(tableRecords, fallbackRecords);
+  } catch (err) {
+    console.error('[Supabase] fetchAllAiChatRecords error:', err);
+    return [];
+  }
+}
+
+export async function deleteAiChatRecordFromSupabase(recordId: string): Promise<void> {
+  try {
+    if (aiChatRecordsTableSupported) {
+      const { error } = await supabase.from('ai_chat_records').delete().eq('id', recordId);
+      if (error && isMissingTableError(error, 'ai_chat_records')) {
+        aiChatRecordsTableSupported = false;
+      }
+    }
+    await supabase
+      .from('announcements')
+      .delete()
+      .eq('audience', AI_CHAT_LOG_AUDIENCE)
+      .eq('title', `${AI_CHAT_LOG_TITLE_PREFIX}${recordId}`);
+  } catch (err) {
+    console.error('[Supabase] delete ai_chat_record error:', err);
+  }
+}
+
 

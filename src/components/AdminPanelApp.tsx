@@ -16,6 +16,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  History,
   KeyRound,
   Languages,
   LayoutDashboard,
@@ -70,6 +71,7 @@ import type {
 import { ExamsView, TimetableView } from './AcademicsViews';
 import { AdminPayrollView } from './AdminPayrollView';
 import { AIAssistantView } from './AIAssistantView';
+import { AIChatRecordsView } from './AIChatRecordsView';
 import { AIReportModal } from './AIReportModal';
 import { ConfirmDialog, PageSkeleton } from './ConfirmDialog';
 import { DashboardView } from './DashboardView';
@@ -113,6 +115,7 @@ type AdminNavSection =
   | 'library'
   | 'notifications'
   | 'ai_assistant'
+  | 'ai_chat_records'
   | 'reports'
   | 'settings';
 
@@ -132,6 +135,7 @@ const ADMIN_NAV_ITEMS: Array<{
   { id: 'library', label: 'Library', icon: BookOpen },
   { id: 'notifications', label: 'Notices & Alerts', icon: MessageSquare },
   { id: 'ai_assistant', label: 'AI Assistant', icon: Bot },
+  { id: 'ai_chat_records', label: 'AI Chat Record', icon: History },
   { id: 'reports', label: 'Reports & Exports', icon: BarChart3 },
   { id: 'settings', label: 'School Settings', icon: Settings },
 ];
@@ -2120,6 +2124,10 @@ function AdminPanelContent() {
                     onUpdateSettings={updateSettings}
                     onNotify={notify}
                   />
+                )}
+
+                {activeSection === 'ai_chat_records' && (
+                  <AIChatRecordsView onNotify={notify} />
                 )}
 
                 {activeSection === 'reports' && (

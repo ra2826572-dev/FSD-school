@@ -291,3 +291,18 @@ export interface SchoolState {
   libraryBooks: LibraryBook[];
   settings: SchoolSettings;
 }
+
+export interface AIChatRecord {
+  id: string;
+  sessionId: string;
+  schoolName: string;
+  userName: string;
+  userEmail: string;
+  userRole: UserRole;
+  portalMode: 'portal' | 'admn';
+  prompt: string;
+  reply: string;
+  status: 'completed' | 'error';
+  createdAt: string;
+}
+
