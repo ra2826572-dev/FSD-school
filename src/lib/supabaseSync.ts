@@ -385,10 +385,54 @@ function mapFeeTxStatusToDb(status: FeeTransaction['status']): 'Collected' | 'Pe
   return 'Pending';
 }
 
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function isTransientNetworkError(value: unknown): boolean {
+  const raw =
+    typeof value === 'string'
+      ? value
+      : value && typeof value === 'object' && 'message' in value
+      ? String((value as { message?: unknown }).message ?? '')
+      : String(value ?? '');
+  const lower = raw.toLowerCase();
+  return (
+    lower.includes('failed to fetch') ||
+    lower.includes('fetch failed') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('load failed') ||
+    lower.includes('aborted') ||
+    lower.includes('econnreset') ||
+    lower.includes('etimedout') ||
+    lower.includes('enotfound')
+  );
+}
+
+function logSupabaseIssue(label: string, value: unknown): void {
+  const message =
+    typeof value === 'string'
+      ? value
+      : value && typeof value === 'object' && 'message' in value
+      ? String((value as { message?: unknown }).message ?? '')
+      : String(value ?? '');
+  if (isTransientNetworkError(message)) {
+    console.warn(`[Supabase] ${label} skipped (network unreachable):`, message);
+    return;
+  }
+  console.error(`[Supabase] ${label}:`, message);
+}
+
+async function sleepMs(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function syncStudentToSupabase(
   student: StudentRecord,
   options?: { isPrimaryOwner?: boolean }
-): Promise<void> {
+): Promise<boolean> {
+  if (isBrowserOffline()) return false;
   try {
     const cloudRollNumber =
       student.cloudKey ||
@@ -416,27 +460,40 @@ export async function syncStudentToSupabase(
       ),
     };
 
+    const runUpsert = async (withSchoolName: boolean) => {
+      const payload: Record<string, unknown> = withSchoolName
+        ? { ...baseRow, school_name: student.schoolName?.trim() || '' }
+        : { ...baseRow };
+      return supabase.from('students').upsert(payload, { onConflict: 'roll_number' });
+    };
+
     if (studentsTableSupportsSchoolName) {
-      const { error } = await supabase
-        .from('students')
-        .upsert(
-          { ...baseRow, school_name: student.schoolName?.trim() || '' },
-          { onConflict: 'roll_number' }
-        );
-      if (!error) return;
+      let { error } = await runUpsert(true);
+      if (error && isTransientNetworkError(error)) {
+        await sleepMs(600);
+        ({ error } = await runUpsert(true));
+      }
+      if (!error) return true;
       if (!isMissingColumnError(error, 'school_name')) {
-        console.error('[Supabase] student upsert error:', error.message);
-        return;
+        logSupabaseIssue('student upsert error', error);
+        return false;
       }
       studentsTableSupportsSchoolName = false;
     }
 
-    const { error } = await supabase
-      .from('students')
-      .upsert(baseRow, { onConflict: 'roll_number' });
-    if (error) console.error('[Supabase] student upsert error:', error.message);
+    let { error } = await runUpsert(false);
+    if (error && isTransientNetworkError(error)) {
+      await sleepMs(600);
+      ({ error } = await runUpsert(false));
+    }
+    if (error) {
+      logSupabaseIssue('student upsert error', error);
+      return false;
+    }
+    return true;
   } catch (err) {
-    console.error('[Supabase] student sync error:', err);
+    logSupabaseIssue('student sync error', err);
+    return false;
   }
 }
 
@@ -460,7 +517,8 @@ export async function deleteStudentFromSupabase(
 export async function syncTeacherToSupabase(
   teacher: TeacherRecord,
   options?: { isPrimaryOwner?: boolean }
-): Promise<void> {
+): Promise<boolean> {
+  if (isBrowserOffline()) return false;
   try {
     const cloudEmployeeId =
       teacher.cloudKey ||
@@ -485,37 +543,51 @@ export async function syncTeacherToSupabase(
       photo_url: teacher.photoUrl || null,
     };
 
+    const runUpsert = async (withSchoolName: boolean) => {
+      const payload: Record<string, unknown> = withSchoolName
+        ? {
+            ...baseRow,
+            designation: cleanDesignation,
+            school_name: teacher.schoolName?.trim() || '',
+          }
+        : {
+            ...baseRow,
+            designation: encodeTeacherDesignationWithMeta(
+              cleanDesignation,
+              teacher.schoolName,
+              teacher.sourceEmail
+            ),
+          };
+      return supabase.from('teachers').upsert(payload, { onConflict: 'employee_id' });
+    };
+
     if (teachersTableSupportsSchoolName) {
-      const { error } = await supabase.from('teachers').upsert(
-        {
-          ...baseRow,
-          designation: cleanDesignation,
-          school_name: teacher.schoolName?.trim() || '',
-        },
-        { onConflict: 'employee_id' }
-      );
-      if (!error) return;
+      let { error } = await runUpsert(true);
+      if (error && isTransientNetworkError(error)) {
+        await sleepMs(600);
+        ({ error } = await runUpsert(true));
+      }
+      if (!error) return true;
       if (!isMissingColumnError(error, 'school_name')) {
-        console.error('[Supabase] teacher upsert error:', error.message);
-        return;
+        logSupabaseIssue('teacher upsert error', error);
+        return false;
       }
       teachersTableSupportsSchoolName = false;
     }
 
-    const { error } = await supabase.from('teachers').upsert(
-      {
-        ...baseRow,
-        designation: encodeTeacherDesignationWithMeta(
-          cleanDesignation,
-          teacher.schoolName,
-          teacher.sourceEmail
-        ),
-      },
-      { onConflict: 'employee_id' }
-    );
-    if (error) console.error('[Supabase] teacher upsert error:', error.message);
+    let { error } = await runUpsert(false);
+    if (error && isTransientNetworkError(error)) {
+      await sleepMs(600);
+      ({ error } = await runUpsert(false));
+    }
+    if (error) {
+      logSupabaseIssue('teacher upsert error', error);
+      return false;
+    }
+    return true;
   } catch (err) {
-    console.error('[Supabase] teacher sync error:', err);
+    logSupabaseIssue('teacher sync error', err);
+    return false;
   }
 }
 
@@ -1927,6 +1999,7 @@ export function loadAllLocalAiChatRecords(): AIChatRecord[] {
 }
 
 export async function syncAiChatRecordToSupabase(record: AIChatRecord): Promise<void> {
+  if (isBrowserOffline()) return;
   try {
     if (aiChatRecordsTableSupported) {
       const { error } = await supabase.from('ai_chat_records').upsert(
@@ -1947,7 +2020,7 @@ export async function syncAiChatRecordToSupabase(record: AIChatRecord): Promise<
       );
       if (!error) return;
       if (!isMissingTableError(error, 'ai_chat_records')) {
-        console.error('[Supabase] ai_chat_records upsert error:', error.message);
+        logSupabaseIssue('ai_chat_records upsert error', error);
         return;
       }
       aiChatRecordsTableSupported = false;
@@ -1974,10 +2047,10 @@ export async function syncAiChatRecordToSupabase(record: AIChatRecord): Promise<
       await supabase.from('announcements').update(fallbackPayload).eq('id', existing.id);
     } else {
       const { error } = await supabase.from('announcements').insert(fallbackPayload);
-      if (error) console.error('[Supabase] fallback ai_chat_record insert error:', error.message);
+      if (error) logSupabaseIssue('fallback ai_chat_record insert error', error);
     }
   } catch (err) {
-    console.error('[Supabase] ai_chat_record sync error:', err);
+    logSupabaseIssue('ai_chat_record sync error', err);
   }
 }
 

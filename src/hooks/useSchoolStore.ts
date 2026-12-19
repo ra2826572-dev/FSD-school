@@ -998,6 +998,7 @@ export function useSchoolStore(userEmail?: string, options?: UseSchoolStoreOptio
           }
         } else {
           // Ensure existing local students/teachers from non-primary schools are registered for Admin & synced to Supabase
+          let cloudReachable = true;
           for (const s of current.students) {
             const stuSchool = s.schoolName?.trim() || current.settings.schoolName;
             const stuEmail = s.sourceEmail || normalizedEmail;
@@ -1010,8 +1011,8 @@ export function useSchoolStore(userEmail?: string, options?: UseSchoolStoreOptio
               cloudKey,
             };
             upsertStudentIntoMasterRegistry(taggedStu);
-            if (!cancelled) {
-              await syncStudentToSupabase(taggedStu, { isPrimaryOwner: false });
+            if (!cancelled && cloudReachable) {
+              cloudReachable = await syncStudentToSupabase(taggedStu, { isPrimaryOwner: false });
             }
           }
           for (const t of current.teachers) {
@@ -1026,8 +1027,8 @@ export function useSchoolStore(userEmail?: string, options?: UseSchoolStoreOptio
               cloudKey,
             };
             upsertTeacherIntoMasterRegistry(taggedTch);
-            if (!cancelled) {
-              await syncTeacherToSupabase(taggedTch, { isPrimaryOwner: false });
+            if (!cancelled && cloudReachable) {
+              cloudReachable = await syncTeacherToSupabase(taggedTch, { isPrimaryOwner: false });
             }
           }
         }
